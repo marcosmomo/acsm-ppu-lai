@@ -35,7 +35,7 @@ Thumbs.db
 /cps-defs-backup-1880/
 
 # ==================================================
-# Dados de execu��o / experimentos
+# Dados de execução / experimentos
 # ==================================================
 /data/cps1-runtime-state.json
 /data/governance-store.json
@@ -55,4 +55,35 @@ Thumbs.db
 
 # Backups internos dos CPS
 /services/*/backups/
+
+# ==================================================
+# Proteção adicional de dados operacionais HCM
+# ==================================================
+/data/hcm-recovery-backups/
+/data/hcm-store.json.writer.lock*/
+
+# Backups e artefatos temporários locais
+*.backup
+*.backup.*
+*.log
+*.jsonl
+*.db
+*.sqlite
+*.sqlite3
+
+# Dados operacionais e backups locais do Node-RED
+/node-red/lai/logs/
+/node-red/lai/backups/
+/node-red/backup node-red/
+/node-red/lai/cpslai3-browse-instance/results/
+
+# Diagnósticos locais conhecidos (não são fixtures reproduzíveis)
+/docs/log_temporario_*.json
+/docs/log_evolution_temporario_*.json
+/qcbg xbzo cnrq ided.txt
+
+# Todas as variantes locais de ambiente; exemplos revisados permanecem versionáveis
+.env*
+!.env.example
+!**/.env.example
 

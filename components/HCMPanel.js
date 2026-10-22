@@ -1,6 +1,10 @@
 'use client';
 
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { buildCognitiveTrace } from '../lib/hcm/cognitiveTrace.mjs';
+import { abbreviateEpisodeId, getEpisodeDisplayName, getEpisodeOptionLabel } from '../lib/hcm/operationalInterface.mjs';
+import { formatStoredPercentage, toDisplayNumber } from '../lib/hcm/hcmPresentation.mjs';
+import styles from './HCMPanel.module.css';
 
 const HCM_BLUE = '#2563eb';
 const HCM_GREEN = '#16a34a';
@@ -19,33 +23,76 @@ const getHcmApiBase = () => {
 
 const asArray = (value) => (Array.isArray(value) ? value : []);
 
-const text = (value, fallback = '-') => {
-  const normalized = String(value ?? '').trim();
-  return normalized || fallback;
+const episodeCpsId = (episode) =>
+  scalarText(
+    episode?.targetCps ||
+      episode?.cpsId ||
+      episode?.contextSnapshot?.cpsId ||
+      episode?.contextSnapshot?.targetCps,
+    ''
+  );
+
+const isStructuredValue = (value) =>
+  value !== null && typeof value === 'object' && !React.isValidElement(value);
+
+const scalarText = (value, fallback = '—') => {
+  if (value === null || value === undefined || value === '') return fallback;
+  if (typeof value === 'string') return value.trim() || fallback;
+  if (typeof value === 'number' || typeof value === 'bigint' || typeof value === 'boolean') {
+    return `${value}`;
+  }
+  return fallback;
 };
 
-const toNumberOrNull = (value) => {
-  const numeric = Number(value);
-  return Number.isFinite(numeric) ? numeric : null;
+const structuredSummary = (value, fallback = '—') => {
+  if (!isStructuredValue(value)) return scalarText(value, fallback);
+  if (Array.isArray(value)) {
+    if (!value.length) return fallback;
+    if (value.every((item) => !isStructuredValue(item))) {
+      return value.map((item) => scalarText(item)).join(', ');
+    }
+    return `${value.length} structured item${value.length === 1 ? '' : 's'}`;
+  }
+
+  const preferredKeys = [
+    'text',
+    'message',
+    'summary',
+    'recommendation',
+    'description',
+    'action',
+    'category',
+    'state',
+    'result',
+    'pattern',
+  ];
+  for (const key of preferredKeys) {
+    const candidate = value[key];
+    if (candidate !== undefined && candidate !== null && candidate !== '') {
+      const summary = structuredSummary(candidate, '');
+      if (summary) return summary;
+    }
+  }
+
+  const keys = Object.keys(value);
+  return keys.length ? `Structured value (${keys.length} field${keys.length === 1 ? '' : 's'})` : fallback;
 };
 
-const formatPct = (value) => {
-  const numeric = toNumberOrNull(value);
-  if (numeric === null) return '-';
-  return `${(numeric * 100).toFixed(1)}%`;
-};
+const text = (value, fallback = '—') => structuredSummary(value, fallback);
+const toNumberOrNull = toDisplayNumber;
+const formatPct = formatStoredPercentage;
 
 const formatDate = (value) => {
-  if (!value) return '-';
+  if (!value) return '—';
   const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return '-';
+  if (Number.isNaN(date.getTime())) return '—';
   return date.toLocaleString();
 };
 
 const formatDuration = (start, end) => {
   const startTime = Date.parse(start);
   const endTime = Date.parse(end);
-  if (!Number.isFinite(startTime) || !Number.isFinite(endTime)) return '-';
+  if (!Number.isFinite(startTime) || !Number.isFinite(endTime)) return '—';
   const totalSeconds = Math.max(0, Math.round((endTime - startTime) / 1000));
   const minutes = Math.floor(totalSeconds / 60);
   const seconds = totalSeconds % 60;
@@ -53,22 +100,30 @@ const formatDuration = (start, end) => {
 };
 
 const prettyJson = (value) => {
-  if (value === null || value === undefined || value === '') return '-';
-  if (typeof value !== 'object') return String(value);
+  if (value === null || value === undefined || value === '') return '—';
+  if (!isStructuredValue(value)) return scalarText(value);
   try {
-    return JSON.stringify(value, null, 2);
+    const ancestors = [];
+    return JSON.stringify(value, function safeJsonReplacer(key, item) {
+      if (typeof item === 'bigint') return `${item}`;
+      if (typeof item !== 'object' || item === null) return item;
+      while (ancestors.length && ancestors.at(-1) !== this) ancestors.pop();
+      if (ancestors.includes(item)) return '[Circular]';
+      ancestors.push(item);
+      return item;
+    }, 2);
   } catch {
-    return String(value);
+    return 'Structured details unavailable.';
   }
 };
 
 const compactJson = (value) => {
-  if (value === null || value === undefined || value === '') return '-';
-  if (typeof value !== 'object') return String(value);
+  if (value === null || value === undefined || value === '') return '—';
+  if (!isStructuredValue(value)) return scalarText(value);
   try {
     return JSON.stringify(value);
   } catch {
-    return '-';
+    return '—';
   }
 };
 
@@ -76,9 +131,6 @@ const latestEvent = (events, type) =>
   asArray(events)
     .filter((event) => event.eventType === type)
     .at(-1) || null;
-
-const firstEvent = (events, type) =>
-  asArray(events).find((event) => event.eventType === type) || null;
 
 const getNested = (source, paths) => {
   for (const path of paths) {
@@ -90,15 +142,88 @@ const getNested = (source, paths) => {
   return undefined;
 };
 
+const humanizeField = (value) =>
+  String(value || '')
+    .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
+    .replace(/[_-]+/g, ' ')
+    .replace(/^./, (character) => character.toUpperCase());
+
+const TRACE_SUMMARY_FIELDS = {
+  Provenance: [
+    ['Classification', ['classification', 'category', 'type', 'evidenceClassification', 'sourceType']],
+    ['Origin', ['origin', 'source', 'provider', 'sourceName']],
+  ],
+  Health: [
+    ['State', ['state', 'status', 'healthState', 'classification']],
+    ['Value', ['value', 'score', 'health', 'index']],
+  ],
+  Learning: [
+    ['Pattern', ['dominantPattern', 'learningPattern', 'pattern']],
+    ['Trend', ['trend', 'oeeTrend', 'metrics.oee.trend']],
+    ['Risk', ['risk', 'riskLevel', 'metrics.risk']],
+  ],
+  Reasoning: [
+    ['Dominant loss', ['dominantLoss', 'losses.dominant', 'primaryLoss']],
+    ['Probable cause', ['probableCause', 'cause', 'rootCause']],
+  ],
+  Prediction: [
+    ['Predicted value', ['predictedValue', 'value', 'forecastOEE', 'expected.oee', 'expected']],
+    ['Horizon', ['horizon', 'predictionHorizon', 'forecastHorizon']],
+    ['Confidence', ['confidence', 'confidenceScore', 'probability']],
+  ],
+  Recommendation: [['Primary recommendation', ['text', 'recommendation', 'action', 'description']]],
+  'Human Observation': [
+    ['Observation', ['observation', 'text', 'message', 'description']],
+    ['Author', ['author', 'operator', 'recordedBy', 'createdBy']],
+  ],
+  Decision: [
+    ['Action', ['action', 'decision', 'selectedAction', 'description']],
+    ['Operator', ['operator', 'decidedBy', 'author', 'createdBy']],
+  ],
+  Feedback: [['Recorded result', ['result', 'outcome', 'feedback', 'status', 'accepted']]],
+  Effectiveness: [
+    ['Evaluation', ['evaluation', 'result', 'status', 'classification']],
+    ['Observed gain', ['observedGain', 'gain', 'globalGain', 'oeeGain', 'improvement']],
+  ],
+};
+
+const traceSummaryFields = (label, value) => {
+  if (!hasDisplayValue(value)) return [];
+  if (!isStructuredValue(value)) {
+    return [[TRACE_SUMMARY_FIELDS[label]?.[0]?.[0] || label, value]];
+  }
+  const selected = (TRACE_SUMMARY_FIELDS[label] || [])
+    .map(([fieldLabel, paths]) => [fieldLabel, getNested(value, paths)])
+    .filter(([, fieldValue]) => hasDisplayValue(fieldValue));
+  if (selected.length) return selected;
+  if (Array.isArray(value)) return [['Recorded items', value]];
+  return Object.entries(value)
+    .filter(([, fieldValue]) => hasDisplayValue(fieldValue) && !isStructuredValue(fieldValue))
+    .slice(0, 3)
+    .map(([key, fieldValue]) => [humanizeField(key), fieldValue]);
+};
+
 const getLocalMetrics = (value) => {
   if (!value || typeof value !== 'object') return null;
-  const source = value.metrics || value.globalOEE || value.oee || value.systemAnalytics?.globalOEE || value.analytics?.globalOEE || value;
+  const source = [value.metrics, value.globalOEE, value.oee, value.systemAnalytics?.globalOEE, value.analytics?.globalOEE]
+    .find((candidate) => candidate && typeof candidate === 'object' && !Array.isArray(candidate)) || value;
   const availability = toNumberOrNull(source.availability);
   const performance = toNumberOrNull(source.performance);
   const quality = toNumberOrNull(source.quality);
   const oee = toNumberOrNull(source.oee ?? source.current ?? source.globalOEE ?? value.oee);
   if ([availability, performance, quality, oee].every((metric) => metric === null)) return null;
   return { availability, performance, quality, oee };
+};
+
+const hasInvalidEffectivenessMetrics = (effectivenessItem) => {
+  if (!effectivenessItem) return false;
+  return [effectivenessItem.beforeMetrics, effectivenessItem.afterMetrics]
+    .filter((metrics) => metrics && typeof metrics === 'object')
+    .some((metrics) => ['availability', 'performance', 'quality', 'oee']
+      .some((key) => {
+        const numeric = toNumberOrNull(metrics[key]);
+        return numeric !== null && (numeric < 0 || numeric > 1);
+      }));
 };
 
 const metricGain = (before, after, key) => {
@@ -174,7 +299,7 @@ const knowledgeRecommendation = (item) => {
     original.recommendation ||
     original.reasoning?.recommendation ||
     original.learning?.recommendation ||
-    '-'
+    null
   );
 };
 
@@ -223,7 +348,7 @@ function Badge({ children, tone }) {
         letterSpacing: 0.2,
       }}
     >
-      {children}
+      {React.isValidElement(children) ? children : structuredSummary(children)}
     </span>
   );
 }
@@ -237,7 +362,32 @@ function SectionHeader({ title, action }) {
   );
 }
 
-function FieldCard({ label, value, wide = false }) {
+function DisplayValue({ value, fallback = '—' }) {
+  if (React.isValidElement(value)) return value;
+  if (!isStructuredValue(value)) return scalarText(value, fallback);
+
+  return (
+    <details>
+      <summary style={{ cursor: 'pointer' }}>{structuredSummary(value, fallback)}</summary>
+      <pre
+        style={{
+          whiteSpace: 'pre-wrap',
+          margin: '8px 0 0',
+          color: '#334155',
+          fontSize: 12,
+          fontWeight: 500,
+          lineHeight: 1.45,
+          maxHeight: 260,
+          overflow: 'auto',
+        }}
+      >
+        {prettyJson(value)}
+      </pre>
+    </details>
+  );
+}
+
+function FieldCard({ label, value, wide = false, origin }) {
   return (
     <div
       style={{
@@ -251,17 +401,72 @@ function FieldCard({ label, value, wide = false }) {
     >
       <div style={{ color: '#64748b', fontSize: 11, fontWeight: 900, marginBottom: 6 }}>
         {label}
+        {origin ? <span className={styles.originTag}>{origin}</span> : null}
       </div>
       <div style={{ color: '#0f172a', fontSize: 14, fontWeight: 800, wordBreak: 'break-word' }}>
-        {value}
+        <DisplayValue value={value} />
       </div>
     </div>
   );
 }
 
-function MetricBar({ label, value, score = false }) {
+function KnowledgeIdentityField({ label, value, truncate = false, nowrap = false }) {
+  const displayValue = scalarText(value);
+  return (
+    <div className={styles.identityField}>
+      <div className={styles.identityLabel}>{label}</div>
+      <div
+        className={`${styles.identityValue} ${truncate ? styles.identityEllipsis : ''} ${nowrap ? styles.identityNoWrap : ''}`}
+        title={displayValue}
+        aria-label={`${label}: ${displayValue}`}
+      >
+        {displayValue}
+      </div>
+    </div>
+  );
+}
+
+const hasDisplayValue = (value) => {
+  if (value === null || value === undefined || value === '') return false;
+  if (Array.isArray(value)) return value.length > 0;
+  if (isStructuredValue(value)) return Object.keys(value).length > 0;
+  return true;
+};
+
+const readableEvidenceSummary = (value) => {
+  if (!hasDisplayValue(value)) return 'NO_DATA';
+  if (Array.isArray(value)) return `${value.length} evidence reference${value.length === 1 ? '' : 's'}`;
+  if (!isStructuredValue(value)) return scalarText(value, 'NO_DATA');
+  const direct = structuredSummary(value, '');
+  if (direct && !direct.startsWith('Structured value')) return direct;
+  const keys = Object.keys(value);
+  return `${keys.length} evidence field${keys.length === 1 ? '' : 's'}: ${keys.slice(0, 4).join(', ')}${keys.length > 4 ? '…' : ''}`;
+};
+
+function KnowledgeDataPreview({ label, value, evidence = false }) {
+  const available = hasDisplayValue(value);
+  const summary = evidence
+    ? readableEvidenceSummary(value)
+    : structuredSummary(value, 'NO_DATA');
+  return (
+    <div className={styles.knowledgePreview}>
+      <div className={styles.previewLabel}>{label}</div>
+      <div className={styles.previewSummary}>{summary}</div>
+      {available ? (
+        <details className={styles.jsonDisclosure}>
+          <summary>View JSON</summary>
+          <pre>{prettyJson(value)}</pre>
+        </details>
+      ) : null}
+    </div>
+  );
+}
+
+function MetricBar({ label, value, score = false, invalid = false }) {
   const numeric = toNumberOrNull(value);
-  const barValue = score ? (numeric ?? 0) / 100 : Math.min(Math.abs(numeric ?? 0), 0.12) / 0.12;
+  const barValue = numeric === null
+    ? null
+    : score ? numeric / 100 : Math.min(Math.abs(numeric), 0.12) / 0.12;
   const color = score ? HCM_BLUE : gainTone(numeric);
   return (
     <div style={{ ...cardStyle, padding: 14 }}>
@@ -271,13 +476,13 @@ function MetricBar({ label, value, score = false }) {
           {label}
         </div>
         <div style={{ color, fontSize: 13, fontWeight: 900 }}>
-          {score ? (numeric === null ? '-' : `${numeric}/100`) : formatPct(numeric)}
+          {invalid ? 'INVALID' : score ? (numeric === null ? 'NO_DATA' : `${numeric}/100`) : formatPct(numeric)}
         </div>
       </div>
       <div style={{ height: 8, borderRadius: 999, background: '#e2e8f0', overflow: 'hidden' }}>
         <div
           style={{
-            width: `${Math.max(0, Math.min(1, barValue)) * 100}%`,
+            width: invalid || barValue === null ? '0%' : `${Math.max(0, Math.min(1, barValue)) * 100}%`,
             height: '100%',
             background: color,
           }}
@@ -308,6 +513,20 @@ function TinyButton({ children, onClick }) {
   );
 }
 
+function EpisodeId({ episodeId }) {
+  const [copied, setCopied] = useState(false);
+  if (!episodeId) return '—';
+  const copyId = async () => {
+    await navigator.clipboard.writeText(episodeId);
+    setCopied(true);
+    window.setTimeout(() => setCopied(false), 1500);
+  };
+  return <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+    <span title={episodeId}>{abbreviateEpisodeId(episodeId)}</span>
+    <TinyButton onClick={copyId}>{copied ? 'Copied' : 'Copy ID'}</TinyButton>
+  </span>;
+}
+
 function RawBlock({ title, value }) {
   return (
     <details style={{ ...cardStyle, padding: 12 }}>
@@ -329,8 +548,10 @@ function RawBlock({ title, value }) {
   );
 }
 
-function TimelineStep({ icon, title, status, summary, last = false }) {
-  const active = status !== 'missing';
+function TimelineStep({ icon, title, status, summaryFields, details, origin, association, expanded, onToggle, last = false }) {
+  const active = status === 'RECORDED';
+  const pending = status === 'PENDING';
+  const tone = active ? styles.recorded : pending ? styles.pending : styles.notAvailable;
   return (
     <div style={{ display: 'grid', gridTemplateColumns: '28px 1fr', columnGap: 12 }}>
       <div style={{ display: 'grid', justifyItems: 'center' }}>
@@ -352,16 +573,34 @@ function TimelineStep({ icon, title, status, summary, last = false }) {
         </div>
         {!last ? <div style={{ width: 2, minHeight: 34, background: '#dbeafe' }} /> : null}
       </div>
-      <div style={{ ...cardStyle, padding: 12, marginBottom: last ? 0 : 10 }}>
+      <div className={`${styles.timelineCard} ${tone}`} style={{ marginBottom: last ? 0 : 10 }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', gap: 10 }}>
           <strong style={{ color: '#0f172a', fontSize: 14 }}>{title}</strong>
-          <span style={{ color: active ? HCM_GREEN : HCM_GRAY, fontSize: 11, fontWeight: 900 }}>
-            {active ? status : 'PENDING'}
+          <span className={styles.timelineStatus}>
+            {association === 'UNASSOCIATED_CONTEXT' ? 'UNASSOCIATED CONTEXT' : status}
           </span>
         </div>
-        <div style={{ color: '#475569', fontSize: 13, lineHeight: 1.45, marginTop: 6 }}>
-          {summary}
-        </div>
+        {summaryFields.length ? (
+          <dl className={styles.traceSummary}>
+            {summaryFields.map(([label, value]) => (
+              <div key={label} className={styles.traceSummaryItem}>
+                <dt>{label}</dt>
+                <dd>{structuredSummary(value)}</dd>
+              </div>
+            ))}
+          </dl>
+        ) : (
+          <div className={styles.traceEmpty}>
+            {status === 'PENDING' ? 'Awaiting episode record.' : '—'}
+          </div>
+        )}
+        {active && hasDisplayValue(details) ? (
+          <details className={styles.traceDisclosure} open={expanded} onToggle={onToggle}>
+            <summary>{expanded ? 'Hide JSON' : 'View JSON'}</summary>
+            <div className={styles.traceOrigin}>{origin || 'Stored HCM record'}</div>
+            <pre>{prettyJson(details)}</pre>
+          </details>
+        ) : null}
       </div>
     </div>
   );
@@ -372,29 +611,53 @@ export default function HCMPanel() {
   const [openEpisodes, setOpenEpisodes] = useState([]);
   const [effectiveness, setEffectiveness] = useState([]);
   const [knowledgeItems, setKnowledgeItems] = useState([]);
+  const [selectedEpisodeId, setSelectedEpisodeId] = useState(null);
+  const [episodeCpsFilter, setEpisodeCpsFilter] = useState('ALL');
   const [curationDrafts, setCurationDrafts] = useState({});
   const [curationSaving, setCurationSaving] = useState({});
-  const [latestDetail, setLatestDetail] = useState(null);
+  const [selectedDetail, setSelectedDetail] = useState(null);
   const [rawContextVisible, setRawContextVisible] = useState(false);
   const [technicalVisible, setTechnicalVisible] = useState(false);
+  const [expandedTraceStep, setExpandedTraceStep] = useState(null);
   const [loading, setLoading] = useState(true);
   const [detailsLoading, setDetailsLoading] = useState(false);
   const [error, setError] = useState('');
   const [detailsError, setDetailsError] = useState('');
+  const selectedEpisodeIdRef = useRef(null);
+  const episodeCpsFilterRef = useRef('ALL');
 
-  const latestEpisode = episodes[0] || null;
-  const latestEvents = asArray(latestDetail?.events);
-  const latestDecisions = asArray(latestDetail?.decisions);
-  const latestEffectiveness = asArray(latestDetail?.effectiveness).at(-1) || null;
+  const selectedEpisode = episodes.find((episode) => episode.episodeId === selectedEpisodeId) || null;
+  const filteredEpisodes = useMemo(
+    () => episodes.filter((episode) => episodeCpsFilter === 'ALL' || episodeCpsId(episode) === episodeCpsFilter),
+    [episodeCpsFilter, episodes]
+  );
+  const episodeCpsOptions = useMemo(
+    () => [...new Set(episodes.map(episodeCpsId).filter(Boolean))].sort(),
+    [episodes]
+  );
+  const latestEvents = asArray(selectedDetail?.events);
+  const latestDecisions = asArray(selectedDetail?.decisions);
+  const latestEffectiveness = asArray(selectedDetail?.effectiveness).at(-1) || null;
   const latestDecision = latestDecisions.at(-1) || null;
-  const learningEvent = firstEvent(latestEvents, 'learning');
-  const reasoningEvent = firstEvent(latestEvents, 'reasoning');
+  const reasoningEvent = latestEvent(latestEvents, 'reasoning');
   const recommendationEvent = latestEvent(latestEvents, 'recommendation');
   const predictionEvent = latestEvent(latestEvents, 'prediction');
   const feedbackEvent = latestEvent(latestEvents, 'feedback');
-  const actionEvent = latestEvent(latestEvents, 'action');
   const experienceEvent = latestEvent(latestEvents, 'experience_learned');
-  const initialContext = latestDetail?.chain?.initialContext || latestEpisode?.contextSnapshot || {};
+  const cognitiveTrace = useMemo(() => {
+    const selectedCpsId = episodeCpsId(selectedEpisode).toLowerCase();
+    const relevantKnowledge = selectedEpisode
+      ? knowledgeItems.filter((item) => scalarText(item?.cpsId, '').toLowerCase() === selectedCpsId)
+      : [];
+    const trace = buildCognitiveTrace({ knowledgeItems: relevantKnowledge, episode: selectedDetail || selectedEpisode });
+    const byLabel = new Map(trace.map((step) => [step.label, step]));
+    return [
+      'Provenance', 'Health', 'Learning', 'Reasoning', 'Prediction', 'Recommendation',
+      'Human Observation', 'Decision', 'Feedback', 'Effectiveness',
+    ].map((label) => byLabel.get(label) || { label, value: null, origin: '' });
+  }, [knowledgeItems, selectedDetail, selectedEpisode]);
+  const traceEpisodeOpen = (selectedDetail?.status || selectedEpisode?.status) === 'open';
+  const initialContext = selectedDetail?.chain?.initialContext || selectedEpisode?.contextSnapshot || {};
   const targetContext = initialContext?.analytics ? initialContext : initialContext?.global || initialContext;
   const systemAnalytics = targetContext?.systemAnalytics || initialContext?.systemAnalytics || {};
   const systemReasoning =
@@ -406,7 +669,7 @@ export default function HCMPanel() {
     getLocalMetrics(latestEffectiveness?.beforeMetrics) ||
     getLocalMetrics(targetContext) ||
     getLocalMetrics(initialContext?.global) ||
-    getLocalMetrics(latestEpisode);
+    getLocalMetrics(selectedEpisode);
   const feedbackContent = feedbackEvent?.content || {};
   const afterMetrics =
     getLocalMetrics(latestEffectiveness?.afterMetrics) ||
@@ -421,6 +684,7 @@ export default function HCMPanel() {
     metricGain(beforeMetrics, afterMetrics, 'oee');
   const healthChange = toNumberOrNull(latestEffectiveness?.healthChange);
   const decisionScore = scoreDecision(latestEffectiveness);
+  const invalidHistoricalMetrics = hasInvalidEffectivenessMetrics(latestEffectiveness);
   const dominantLoss = text(
     getNested(targetContext, [
       'systemAnalytics.dominantLosses.0.dominantDimension',
@@ -431,7 +695,7 @@ export default function HCMPanel() {
     ])
   );
   const criticalCps = text(
-    latestEpisode?.targetCps ||
+    selectedEpisode?.targetCps ||
       latestDecision?.targetCps ||
       initialContext?.global?.bottleneck ||
       initialContext?.bottleneck ||
@@ -459,7 +723,7 @@ export default function HCMPanel() {
   const recommendation =
     recommendationEvent?.content?.recommendation ||
     latestDecision?.recommendation ||
-    latestEpisode?.recommendation ||
+    selectedEpisode?.recommendation ||
     systemReasoning?.recommendation ||
     'No recommendation recorded.';
   const lessonLearned = text(
@@ -478,13 +742,13 @@ export default function HCMPanel() {
   );
 
   const similarEpisodes = useMemo(() => {
-    if (!latestEpisode) return [];
+    if (!selectedEpisode) return [];
     return episodes
-      .filter((episode) => episode.episodeId !== latestEpisode.episodeId)
+      .filter((episode) => episode.episodeId !== selectedEpisode.episodeId)
       .filter(
         (episode) =>
-          episode.trigger === latestEpisode.trigger ||
-          episode.targetCps === latestEpisode.targetCps ||
+          episode.trigger === selectedEpisode.trigger ||
+          episode.targetCps === selectedEpisode.targetCps ||
           compactJson(episode.contextSnapshot).toLowerCase().includes(dominantLoss.toLowerCase())
       )
       .slice(0, 3)
@@ -499,7 +763,7 @@ export default function HCMPanel() {
             '-',
         };
       });
-  }, [dominantLoss, effectiveness, episodes, latestEpisode]);
+  }, [dominantLoss, effectiveness, episodes, selectedEpisode]);
 
   const setDraftComment = useCallback((knowledgeId, comment) => {
     setCurationDrafts((prev) => ({
@@ -508,6 +772,13 @@ export default function HCMPanel() {
         ...(prev[knowledgeId] || {}),
         comment,
       },
+    }));
+  }, []);
+
+  const setDraftOperator = useCallback((knowledgeId, curatedBy) => {
+    setCurationDrafts((prev) => ({
+      ...prev,
+      [knowledgeId]: { ...(prev[knowledgeId] || {}), curatedBy },
     }));
   }, []);
 
@@ -522,7 +793,7 @@ export default function HCMPanel() {
         body: JSON.stringify({
           status,
           comment,
-          curatedBy: 'human-operator',
+          curatedBy: text(curationDrafts[knowledgeId]?.curatedBy, '') || undefined,
         }),
       });
       const json = await response.json().catch(() => null);
@@ -536,6 +807,7 @@ export default function HCMPanel() {
         [knowledgeId]: {
           ...(prev[knowledgeId] || {}),
           comment: '',
+          curatedBy: '',
         },
       }));
     } catch (error) {
@@ -545,12 +817,13 @@ export default function HCMPanel() {
     }
   }, [curationDrafts]);
 
-  const loadLatestDetail = useCallback(async (episodeId, signal) => {
+  const loadEpisodeDetail = useCallback(async (episodeId, signal) => {
     if (!episodeId) {
-      setLatestDetail(null);
+      setSelectedDetail(null);
       return null;
     }
 
+    setSelectedDetail(null);
     setDetailsLoading(true);
     setDetailsError('');
     const timeoutController = new AbortController();
@@ -572,7 +845,7 @@ export default function HCMPanel() {
         throw new Error(detailJson?.error || 'Failed to load HCM episode detail.');
       }
 
-      setLatestDetail(detailJson?.episode || null);
+      setSelectedDetail(detailJson?.episode || null);
       return detailJson?.episode || null;
     } catch (error) {
       if (signal?.aborted) throw error;
@@ -587,6 +860,28 @@ export default function HCMPanel() {
       setDetailsLoading(false);
     }
   }, []);
+
+  const selectEpisode = useCallback((episodeId) => {
+    const nextEpisodeId = episodeId || null;
+    selectedEpisodeIdRef.current = nextEpisodeId;
+    setSelectedEpisodeId(nextEpisodeId);
+    setExpandedTraceStep(null);
+    loadEpisodeDetail(nextEpisodeId).catch((error) => {
+      if (error?.name !== 'AbortError') console.warn('[HCM_DETAIL_WARN]', error?.message || error);
+    });
+  }, [loadEpisodeDetail]);
+
+  const filterEpisodesByCps = useCallback((cpsId) => {
+    episodeCpsFilterRef.current = cpsId;
+    setEpisodeCpsFilter(cpsId);
+    const eligibleEpisodes = episodes.filter(
+      (episode) => cpsId === 'ALL' || episodeCpsId(episode) === cpsId
+    );
+    const retainedEpisode = eligibleEpisodes.find(
+      (episode) => episode.episodeId === selectedEpisodeIdRef.current
+    );
+    selectEpisode(retainedEpisode?.episodeId || eligibleEpisodes[0]?.episodeId || null);
+  }, [episodes, selectEpisode]);
 
   const loadEpisodes = useCallback(
     async (signal) => {
@@ -621,7 +916,7 @@ export default function HCMPanel() {
         }
       };
 
-      let latestEpisodeId = null;
+      let detailEpisodeId = null;
       try {
         const results = await Promise.allSettled([
           fetchCollection('/episodes?limit=20', 'Episodes'),
@@ -635,7 +930,16 @@ export default function HCMPanel() {
         if (episodesResult.status === 'fulfilled') {
           const loadedEpisodes = asArray(episodesResult.value?.episodes);
           setEpisodes(loadedEpisodes);
-          latestEpisodeId = loadedEpisodes[0]?.episodeId || null;
+          const activeFilter = episodeCpsFilterRef.current;
+          const eligibleEpisodes = loadedEpisodes.filter(
+            (episode) => activeFilter === 'ALL' || episodeCpsId(episode) === activeFilter
+          );
+          const retainedEpisode = eligibleEpisodes.find(
+            (episode) => episode.episodeId === selectedEpisodeIdRef.current
+          );
+          detailEpisodeId = retainedEpisode?.episodeId || eligibleEpisodes[0]?.episodeId || null;
+          selectedEpisodeIdRef.current = detailEpisodeId;
+          setSelectedEpisodeId(detailEpisodeId);
         } else if (!signal?.aborted) {
           errors.push(episodesResult.reason?.message || 'Failed to load HCM episodes.');
         }
@@ -663,13 +967,13 @@ export default function HCMPanel() {
         setLoading(false);
       }
 
-      if (latestEpisodeId && !signal?.aborted) {
-        loadLatestDetail(latestEpisodeId, signal).catch((error) => {
+      if (!signal?.aborted) {
+        loadEpisodeDetail(detailEpisodeId, signal).catch((error) => {
           if (error?.name !== 'AbortError') console.warn('[HCM_DETAIL_WARN]', error?.message || error);
         });
       }
     },
-    [loadLatestDetail]
+    [loadEpisodeDetail]
   );
 
   useEffect(() => {
@@ -685,16 +989,7 @@ export default function HCMPanel() {
   }, [loadEpisodes]);
 
   return (
-    <section
-      style={{
-        borderRadius: 16,
-        padding: 18,
-        background: '#f8fafc',
-        border: '1px solid #dbeafe',
-        display: 'grid',
-        gap: 14,
-      }}
-    >
+    <section className={styles.shell}>
       <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
         <div>
           <h2 style={{ margin: 0, fontSize: 22, fontWeight: 900, color: '#0f172a' }}>
@@ -711,46 +1006,63 @@ export default function HCMPanel() {
 
       {error ? (
         <div style={{ ...cardStyle, borderColor: '#fecaca', background: '#fef2f2', color: '#991b1b' }}>
-          {error}
+          <DisplayValue value={error} fallback="Failed to load HCM data." />
         </div>
       ) : null}
 
       {loading ? <div style={{ color: '#64748b', fontWeight: 800 }}>Loading HCM episodes...</div> : null}
 
       {!loading ? (
-        <div style={cardStyle}>
+        <div className={styles.industrialCard}>
           <SectionHeader title="Original CPS Knowledge - read only" />
           <div style={{ marginTop: 8, color: '#64748b', fontSize: 13 }}>
             Human curation is stored separately and never edits the original CPS knowledge.
           </div>
-          <div style={{ marginTop: 12, display: 'grid', gap: 10 }}>
+          <div className={styles.knowledgeGrid}>
             {knowledgeItems.length ? (
               knowledgeItems.slice(0, 20).map((item) => {
                 const curation = item.humanCuration || {};
                 const status = curation.status || 'Not reviewed';
                 const saving = Boolean(curationSaving[item.knowledgeId]);
                 return (
-                  <div key={item.knowledgeId} style={{ ...cardStyle, padding: 12, background: '#f8fafc' }}>
-                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))', gap: 10 }}>
-                      <FieldCard label="Knowledge ID" value={item.knowledgeId} wide />
-                      <FieldCard label="CPS" value={item.cpsId} />
-                      <FieldCard label="Source" value={item.source} />
+                  <div key={text(item.knowledgeId)} className={styles.knowledgeCard}>
+                    <div className={styles.knowledgeIdentity}>
+                      <KnowledgeIdentityField label="Knowledge ID" value={item.knowledgeId} truncate />
+                      <KnowledgeIdentityField label="CPS" value={item.cpsId} nowrap />
+                      <KnowledgeIdentityField label="Source" value={item.source} nowrap />
+                    </div>
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(145px, 1fr))', gap: 8 }}>
                       <FieldCard label="Created at" value={formatDate(item.createdAt)} />
-                      <FieldCard label="Episode ID" value={item.episodeId || '-'} />
+                      <FieldCard label="Episode ID" value={item.episodeId || '—'} />
                       <FieldCard label="Review" value={status} />
-                      <FieldCard label="Knowledge / Pattern / Reasoning" value={knowledgeText(item)} wide />
-                      <FieldCard label="Evidence" value={prettyJson(knowledgeEvidence(item))} wide />
-                      <FieldCard label="Recommendation" value={knowledgeRecommendation(item)} wide />
+                    </div>
+                    <KnowledgeDataPreview label="Knowledge / Pattern / Reasoning" value={knowledgeText(item)} />
+                    <div className={styles.knowledgePreviewGrid}>
+                      <KnowledgeDataPreview label="Evidence" value={knowledgeEvidence(item)} evidence />
+                      <KnowledgeDataPreview label="Recommendation" value={knowledgeRecommendation(item)} />
                     </div>
                     {curation.comment ? (
                       <div style={{ marginTop: 10, color: '#334155', fontSize: 13 }}>
-                        <strong>Last curation:</strong> {curation.status} by {text(curation.curatedBy)} at {formatDate(curation.curatedAt)}
-                        {curation.comment ? ` | ${curation.comment}` : ''}
+                        <strong>Last curation:</strong>{' '}
+                        <DisplayValue value={curation.status} /> by{' '}
+                        <DisplayValue value={curation.curatedBy} fallback="unattributed" /> ({text(curation.contributor?.trust, 'historical trust unknown')}) at {formatDate(curation.curatedAt)}
+                        {curation.comment ? (
+                          <>
+                            {' | '}
+                            <DisplayValue value={curation.comment} />
+                          </>
+                        ) : null}
                       </div>
                     ) : null}
                     <div style={{ marginTop: 10, display: 'grid', gap: 8 }}>
+                      <input
+                        value={curationDrafts[item.knowledgeId]?.curatedBy ?? ''}
+                        onChange={(event) => setDraftOperator(item.knowledgeId, event.target.value)}
+                        placeholder="Curator ID (declared, optional)"
+                        style={{ width: '100%', boxSizing: 'border-box', border: '1px solid #cbd5e1', borderRadius: 10, padding: 10, fontSize: 13 }}
+                      />
                       <textarea
-                        value={curationDrafts[item.knowledgeId]?.comment || ''}
+                        value={curationDrafts[item.knowledgeId]?.comment ?? ''}
                         onChange={(event) => setDraftComment(item.knowledgeId, event.target.value)}
                         placeholder="Comment for reject or annotation"
                         rows={2}
@@ -801,52 +1113,87 @@ export default function HCMPanel() {
             <FieldCard label="Recent Effectiveness" value={effectiveness.length} />
           </div>
 
-          <div style={cardStyle}>
+          <div className={`${styles.industrialCard} ${styles.episodeSelector}`}>
+            <SectionHeader title="Select HCM Episode" />
+            <div className={styles.episodeSelectorGrid}>
+              <label className={styles.episodeSelectField}>
+                <span>Filter by CPS</span>
+                <select value={episodeCpsFilter} onChange={(event) => filterEpisodesByCps(event.target.value)}>
+                  <option value="ALL">All CPS</option>
+                  {episodeCpsOptions.map((cpsId) => <option key={cpsId} value={cpsId}>{cpsId}</option>)}
+                </select>
+              </label>
+              <label className={styles.episodeSelectField}>
+                <span>Episode</span>
+                <select
+                  value={selectedEpisodeId || ''}
+                  onChange={(event) => selectEpisode(event.target.value)}
+                  disabled={!filteredEpisodes.length}
+                >
+                  {!filteredEpisodes.length ? <option value="">No episodes for this CPS</option> : null}
+                  {filteredEpisodes.map((episode) => (
+                    <option key={episode.episodeId} value={episode.episodeId}>
+                      {getEpisodeOptionLabel(episode)}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </div>
+            <div className={styles.episodeWindowNote}>
+              Showing {filteredEpisodes.length} of {episodes.length} episodes from the latest 20-record query window.
+            </div>
+          </div>
+
+          {selectedEpisode ? <div className={styles.industrialCard}>
             <SectionHeader title="Episode Summary" />
             <div style={{ marginTop: 12, display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 10 }}>
-              <FieldCard label="Episode ID" value={latestEpisode?.episodeId || '-'} wide />
+              <FieldCard label="Episode" value={getEpisodeDisplayName(selectedEpisode)} wide origin={selectedEpisode.displayName ? 'STORED HCM NAME' : 'DERIVED LABEL'} />
+              <FieldCard label="Episode ID" value={<EpisodeId episodeId={selectedEpisode.episodeId} />} wide origin="IMMUTABLE KEY" />
               <FieldCard
                 label="Status"
                 value={
                   <span style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                    <Badge tone={statusTone(latestEpisode?.status)}>{text(latestEpisode?.status).toUpperCase()}</Badge>
+                    <Badge tone={statusTone(selectedEpisode?.status)}>{text(selectedEpisode?.status).toUpperCase()}</Badge>
                     <Badge tone={resultTone(latestEffectiveness?.result)}>
                       {normalizeResult(latestEffectiveness?.result)}
                     </Badge>
                   </span>
                 }
               />
-              <FieldCard label="Start" value={formatDate(latestEpisode?.startedAt)} />
-              <FieldCard label="End" value={formatDate(latestEpisode?.closedAt)} />
-              <FieldCard label="Duration" value={formatDuration(latestEpisode?.startedAt, latestEpisode?.closedAt)} />
+              <FieldCard label="Start" value={formatDate(selectedEpisode?.startedAt)} origin="HISTORICAL" />
+              <FieldCard label="End" value={formatDate(selectedEpisode?.closedAt)} origin="HISTORICAL" />
+              <FieldCard label="Duration" value={formatDuration(selectedEpisode?.startedAt, selectedEpisode?.closedAt)} origin="HISTORICAL" />
             </div>
-          </div>
+          </div> : (
+            <div className={styles.episodeEmpty}>No episode is available for the selected CPS filter.</div>
+          )}
 
-          <div style={cardStyle}>
+          {selectedEpisode ? <div className={styles.industrialCard}>
             <SectionHeader
               title="Context"
-              action={<TinyButton onClick={() => setRawContextVisible((value) => !value)}>Show Raw Context</TinyButton>}
+              action={<TinyButton onClick={() => setRawContextVisible((value) => !value)}>{rawContextVisible ? 'Hide JSON' : 'View JSON'}</TinyButton>}
             />
+            <div className={styles.contextLegend}><span className={styles.historicalDot} />Stored historical snapshot — not live operational data</div>
             <div style={{ marginTop: 12, display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))', gap: 10 }}>
-              <FieldCard label="CPS" value={criticalCps} />
-              <FieldCard label="Asset" value={criticalAssetName} />
-              <FieldCard label="OEE" value={formatPct(latestEpisode?.oee ?? latestEpisode?.globalOEE)} />
-              <FieldCard label="Availability" value={formatPct(beforeMetrics?.availability)} />
-              <FieldCard label="Performance" value={formatPct(beforeMetrics?.performance)} />
-              <FieldCard label="Quality" value={formatPct(beforeMetrics?.quality)} />
-              <FieldCard label="Health" value={text(initialContext?.health || targetContext?.health)} />
-              <FieldCard label="Target OEE" value={formatPct(latestEpisode?.targetOEE)} />
-              <FieldCard label="Risk" value={risk} />
-              <FieldCard label="Dominant Loss" value={dominantLoss} />
-              <FieldCard label="Probable Cause" value={probableCause} />
-              <FieldCard label="System State" value={systemState} />
+              <FieldCard label="CPS" value={criticalCps} origin="HISTORICAL" />
+              <FieldCard label="Asset" value={criticalAssetName} origin="HISTORICAL" />
+              <FieldCard label="OEE" value={formatPct(selectedEpisode?.oee ?? selectedEpisode?.globalOEE)} origin="HISTORICAL" />
+              <FieldCard label="Availability" value={formatPct(beforeMetrics?.availability)} origin="HISTORICAL" />
+              <FieldCard label="Performance" value={formatPct(beforeMetrics?.performance)} origin="HISTORICAL" />
+              <FieldCard label="Quality" value={formatPct(beforeMetrics?.quality)} origin="HISTORICAL" />
+              <FieldCard label="Health" value={hasDisplayValue(initialContext?.health || targetContext?.health) ? initialContext?.health || targetContext?.health : 'NO_DATA'} origin="HISTORICAL" />
+              <FieldCard label="Target OEE" value={formatPct(selectedEpisode?.targetOEE)} origin="HISTORICAL" />
+              <FieldCard label="Risk" value={risk} origin="HISTORICAL" />
+              <FieldCard label="Dominant Loss" value={dominantLoss} origin="HISTORICAL" />
+              <FieldCard label="Probable Cause" value={probableCause} origin="HISTORICAL" />
+              <FieldCard label="System State" value={systemState} origin="HISTORICAL" />
             </div>
             {rawContextVisible ? <RawBlock title="Raw Context" value={initialContext} /> : null}
-          </div>
+          </div> : null}
 
-          <div style={cardStyle}>
+          {selectedEpisode ? <div className={styles.industrialCard}>
             <SectionHeader
-              title="Decision Timeline"
+              title="Cognitive Trace / Decision Timeline"
               action={
                 <TinyButton onClick={() => setTechnicalVisible((value) => !value)}>
                   Show technical details
@@ -854,71 +1201,46 @@ export default function HCMPanel() {
               }
             />
             <div style={{ marginTop: 14 }}>
-              <TimelineStep
-                icon="L"
-                title="Learning"
-                status={learningEvent ? 'RECORDED' : 'missing'}
-                summary={`Pattern detected: ${text(
-                  learningEvent?.content?.learningPattern ||
-                    getNested(targetContext, ['systemAnalytics.learningPattern', 'learningPattern']),
-                  'not recorded'
-                )}`}
-              />
-              <TimelineStep
-                icon="R"
-                title="Reasoning"
-                status={reasoningEvent || systemReasoning ? 'RECORDED' : 'missing'}
-                summary={`Cause: ${probableCause}`}
-              />
-              <TimelineStep
-                icon="P"
-                title="Prediction"
-                status={predictionEvent || getNested(targetContext, ['systemAnalytics.systemForecast', 'systemForecast']) ? 'RECORDED' : 'missing'}
-                summary={text(predictionEvent?.content?.summary || compactJson(systemAnalytics?.systemForecast), 'No prediction recorded.')}
-              />
-              <TimelineStep
-                icon="A"
-                title="Recommendation"
-                status={recommendationEvent || latestDecision ? 'RECORDED' : 'missing'}
-                summary={text(recommendation)}
-              />
-              <TimelineStep
-                icon="D"
-                title="Decision / Action"
-                status={latestDecision ? 'RECORDED' : 'missing'}
-                summary={latestDecision ? `ACSM selected ${text(latestDecision.action || latestDecision.strategy)} for ${text(latestDecision.targetCps || criticalCps)}.` : 'No decision recorded.'}
-              />
-              <TimelineStep
-                icon="F"
-                title="Feedback"
-                status={feedbackEvent ? 'RECORDED' : 'missing'}
-                summary={feedbackEvent?.content?.message || feedbackEvent?.content?.observedEffect || actionEvent?.content?.executionStatus || 'No operational feedback recorded yet.'}
-              />
-              <TimelineStep
-                icon="E"
-                title="Effectiveness"
-                status={latestEffectiveness ? 'RECORDED' : 'missing'}
-                summary={latestEffectiveness ? `${normalizeResult(latestEffectiveness.result)}: ${formatPct(globalGain)} global gain.` : 'No effectiveness calculated yet.'}
-              />
-              <TimelineStep
-                icon="X"
-                title="Experience Learned"
-                status={latestEffectiveness ? 'RECORDED' : 'missing'}
-                summary={lessonLearned}
-                last
-              />
+              {cognitiveTrace.map((step, index) => {
+                const recorded = hasDisplayValue(step.value);
+                const status = recorded ? 'RECORDED' : traceEpisodeOpen ? 'PENDING' : 'NOT_AVAILABLE';
+                const icon = ({ Provenance: 'PR', Health: 'H', Learning: 'L', Reasoning: 'R', Prediction: 'P', Recommendation: 'RC', 'Human Observation': 'HO', Decision: 'D', Feedback: 'F', Effectiveness: 'E' })[step.label];
+                return (
+                  <TimelineStep
+                    key={step.label}
+                    icon={icon}
+                    title={step.label}
+                    status={status}
+                    summaryFields={recorded ? traceSummaryFields(step.label, step.value) : []}
+                    details={step.value}
+                    origin={step.origin}
+                    association={step.association}
+                    expanded={expandedTraceStep === step.label}
+                    onToggle={(event) => {
+                      const isOpen = event.currentTarget.open;
+                      setExpandedTraceStep((current) => (isOpen ? step.label : current === step.label ? null : current));
+                    }}
+                    last={index === cognitiveTrace.length - 1}
+                  />
+                );
+              })}
             </div>
-          </div>
+          </div> : null}
 
           <div style={cardStyle}>
             <SectionHeader title="Decision Evaluation" />
+            {invalidHistoricalMetrics ? (
+              <div role="alert" style={{ marginTop: 10, border: '1px solid #fca5a5', borderRadius: 8, background: '#fef2f2', color: '#991b1b', padding: 10, fontSize: 12, fontWeight: 900 }}>
+                INVALID HISTORICAL METRICS — stored values are preserved but are outside the trusted 0–1 scale and are not presented as physical improvement or degradation.
+              </div>
+            ) : null}
             <div style={{ marginTop: 12, display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: 10 }}>
-              <MetricBar label="Availability Gain" value={availabilityGain} />
-              <MetricBar label="Performance Gain" value={performanceGain} />
-              <MetricBar label="Quality Gain" value={qualityGain} />
-                <MetricBar label="OEE Gain" value={globalGain} />
+              <MetricBar label="Availability Gain" value={availabilityGain} invalid={invalidHistoricalMetrics} />
+              <MetricBar label="Performance Gain" value={performanceGain} invalid={invalidHistoricalMetrics} />
+              <MetricBar label="Quality Gain" value={qualityGain} invalid={invalidHistoricalMetrics} />
+                <MetricBar label="OEE Gain" value={globalGain} invalid={invalidHistoricalMetrics} />
                 <MetricBar label="Health Change" value={healthChange} />
-                <MetricBar label="Decision Score" value={decisionScore} score />
+                <MetricBar label="Decision Score" value={decisionScore} score invalid={invalidHistoricalMetrics} />
             </div>
           </div>
 
@@ -927,7 +1249,7 @@ export default function HCMPanel() {
             <div
               style={{
                 marginTop: 12,
-                borderLeft: `4px solid ${gainTone(globalGain)}`,
+                borderLeft: `4px solid ${invalidHistoricalMetrics ? HCM_GRAY : gainTone(globalGain)}`,
                 background: '#f8fafc',
                 padding: 14,
                 borderRadius: 10,
@@ -937,7 +1259,7 @@ export default function HCMPanel() {
                 lineHeight: 1.55,
               }}
             >
-              &quot;{lessonLearned}&quot;
+              &quot;{invalidHistoricalMetrics ? 'Historical effectiveness metrics are outside the trusted 0–1 scale; no operational effectiveness conclusion is presented.' : lessonLearned}&quot;
             </div>
           </div>
 
@@ -946,20 +1268,25 @@ export default function HCMPanel() {
             <div style={{ marginTop: 12, display: 'grid', gap: 10 }}>
               {similarEpisodes.length ? (
                 similarEpisodes.map(({ episode, effectiveness: item, recommendation: similarRecommendation }) => (
-                  <div key={episode.episodeId} style={{ ...cardStyle, padding: 12, background: '#f8fafc' }}>
+                  <div key={text(episode.episodeId)} style={{ ...cardStyle, padding: 12, background: '#f8fafc' }}>
                     <div style={{ display: 'flex', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' }}>
-                      <strong style={{ color: '#0f172a', fontSize: 13 }}>{episode.episodeId}</strong>
+                      <strong style={{ color: '#0f172a', fontSize: 13 }}>
+                        <DisplayValue value={getEpisodeDisplayName(episode)} />
+                      </strong>
                       <span style={{ display: 'flex', gap: 6 }}>
                         <Badge tone={statusTone(episode.status)}>{text(episode.status).toUpperCase()}</Badge>
                         <Badge tone={resultTone(item?.result)}>{normalizeResult(item?.result)}</Badge>
                       </span>
+                    </div>
+                    <div style={{ marginTop: 6, color: '#64748b', fontSize: 12 }}>
+                      <EpisodeId episodeId={episode.episodeId} />
                     </div>
                     <div style={{ marginTop: 8, color: '#475569', fontSize: 13 }}>
                       Global Gain: <strong>{formatPct(item?.globalOEEGain)}</strong> | Decision Score:{' '}
                       <strong>{scoreDecision(item) ?? '-'}</strong>
                     </div>
                     <div style={{ marginTop: 6, color: '#334155', fontSize: 13 }}>
-                      {text(similarRecommendation)}
+                      <DisplayValue value={similarRecommendation} />
                     </div>
                   </div>
                 ))
@@ -988,7 +1315,7 @@ export default function HCMPanel() {
           {detailsLoading ? <div style={{ color: '#64748b', fontWeight: 800 }}>Loading technical details...</div> : null}
           {detailsError ? (
             <div style={{ ...cardStyle, borderColor: '#fecaca', background: '#fef2f2', color: '#991b1b' }}>
-              {detailsError}
+              <DisplayValue value={detailsError} fallback="Failed to load HCM episode detail." />
             </div>
           ) : null}
         </>

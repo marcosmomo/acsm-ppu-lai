@@ -213,6 +213,299 @@
   font-weight: 700;
 }
 
+.experienceNotice {
+  margin: 0;
+  color: #475569;
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.experienceAwaiting {
+  border: 1px solid #fcd34d;
+  border-radius: 8px;
+  background: #fffbeb;
+  color: #92400e;
+  padding: 11px 13px;
+  font-size: 13px;
+  font-weight: 800;
+}
+
+.experienceList {
+  display: grid;
+  gap: 12px;
+}
+
+.experienceCard {
+  min-width: 0;
+  border: 1px solid #cbd5e1;
+  border-radius: 10px;
+  background: #f8fafc;
+  padding: 14px;
+}
+
+.experienceHeader,
+.experienceMeta,
+.experienceExplanation {
+  display: flex;
+  gap: 8px 16px;
+  flex-wrap: wrap;
+}
+
+.experienceHeader {
+  justify-content: space-between;
+  color: #0f172a;
+}
+
+.experienceHeader span {
+  border-radius: 999px;
+  background: #dbeafe;
+  color: #1d4ed8;
+  padding: 4px 9px;
+  font-size: 12px;
+  font-weight: 800;
+}
+
+.experienceMeta,
+.experienceExplanation {
+  margin-top: 10px;
+  color: #64748b;
+  font-size: 12px;
+}
+
+.experienceRecommendation {
+  margin-top: 12px;
+  border-left: 3px solid #60a5fa;
+  background: #fff;
+  padding: 10px 12px;
+}
+
+.experienceRecommendation span {
+  color: #64748b;
+  font-size: 11px;
+  font-weight: 800;
+  text-transform: uppercase;
+}
+
+.experienceRecommendation p {
+  margin: 6px 0 0;
+  color: #0f172a;
+  line-height: 1.5;
+}
+
+.experienceWarning {
+  color: #9a3412;
+  font-weight: 800;
+}
+
+.experienceEffectiveness {
+  margin-top: 10px;
+  color: #7c2d12;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.experienceAwareStatus {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  align-items: flex-start;
+  color: #0f172a;
+}
+
+.experienceAwareStatus span {
+  color: #1d4ed8;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.experienceAwareRecommendations,
+.experienceAwareMetrics {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.experienceAwareMetrics {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  margin-top: 12px;
+}
+
+.experienceAwareMetrics > div {
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  background: #fff;
+  padding: 10px 12px;
+  min-width: 0;
+}
+
+.experienceAwareMetrics span,
+.experienceAwareMetrics strong {
+  display: block;
+}
+
+.experienceAwareMetrics span,
+.experienceAwareOrigin dt {
+  color: #64748b;
+  font-size: 11px;
+  font-weight: 800;
+  text-transform: uppercase;
+}
+
+.experienceAwareMetrics strong {
+  margin-top: 5px;
+  color: #0f172a;
+  overflow-wrap: anywhere;
+}
+
+.experienceAwareOrigin,
+.experienceAwareLimitations {
+  margin-top: 14px;
+  border-top: 1px solid #e2e8f0;
+  padding-top: 12px;
+}
+
+.experienceAwareOrigin h3,
+.experienceAwareLimitations h3 {
+  margin: 0 0 8px;
+  color: #334155;
+  font-size: 12px;
+  text-transform: uppercase;
+}
+
+.experienceAwareOrigin dl {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px 16px;
+  margin: 0;
+}
+
+.experienceAwareOrigin dd {
+  margin: 3px 0 0;
+  color: #0f172a;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.experienceAwareLimitations ul {
+  margin: 0;
+  padding-left: 18px;
+  color: #9a3412;
+  font-size: 12px;
+  line-height: 1.55;
+}
+
+.decisionSupportStack {
+  display: grid;
+  gap: 14px;
+}
+
+.decisionSupportPrimary,
+.decisionSupportGroup,
+.decisionSupportGovernance {
+  border: 1px solid #cbd5e1;
+  border-radius: 10px;
+  background: #f8fafc;
+  padding: 14px;
+}
+
+.decisionSupportPrimary h3,
+.decisionSupportGroup h3,
+.decisionSupportGovernance h3 {
+  margin: 0 0 10px;
+  color: #334155;
+  font-size: 12px;
+  text-transform: uppercase;
+}
+
+.decisionSupportPrimary > p {
+  margin: 0 0 12px;
+  color: #0f172a;
+  font-size: 15px;
+  font-weight: 700;
+  line-height: 1.55;
+}
+
+.decisionSupportPrimary dl,
+.decisionSupportHistory dl {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 9px 16px;
+  margin: 0;
+}
+
+.decisionSupportPrimary dt,
+.decisionSupportHistory dt {
+  color: #64748b;
+  font-size: 11px;
+  font-weight: 800;
+  text-transform: uppercase;
+}
+
+.decisionSupportPrimary dd,
+.decisionSupportHistory dd {
+  margin: 3px 0 0;
+  color: #0f172a;
+  overflow-wrap: anywhere;
+}
+
+.decisionSupportAlternative,
+.decisionSupportHistory {
+  display: grid;
+  gap: 7px;
+  border-top: 1px solid #e2e8f0;
+  padding: 11px 0;
+}
+
+.decisionSupportAlternative:first-of-type,
+.decisionSupportHistory:first-of-type {
+  border-top: 0;
+  padding-top: 0;
+}
+
+.decisionSupportAlternative span,
+.decisionSupportCodes,
+.decisionSupportGovernance span {
+  color: #64748b;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.decisionSupportCodes {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.decisionSupportGovernance {
+  display: grid;
+  gap: 7px;
+  border-color: #93c5fd;
+  background: #eff6ff;
+}
+
+@media (max-width: 900px) {
+  .experienceAwareMetrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 620px) {
+  .experienceAwareStatus,
+  .experienceAwareRecommendations {
+    display: grid;
+    grid-template-columns: 1fr;
+  }
+
+  .experienceAwareMetrics,
+  .experienceAwareOrigin dl {
+    grid-template-columns: 1fr;
+  }
+
+  .decisionSupportPrimary dl,
+  .decisionSupportHistory dl {
+    grid-template-columns: 1fr;
+  }
+}
+
 .trace {
   display: grid;
   grid-template-columns: repeat(6, minmax(0, 1fr));
@@ -235,6 +528,15 @@
   -webkit-line-clamp: 4;
   -webkit-box-orient: vertical;
   overflow: hidden;
+}
+
+.traceOrigin {
+  display: block;
+  margin-top: 8px;
+  color: #64748b;
+  font-size: 10px;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
 }
 
 .traceStepLinked::after {

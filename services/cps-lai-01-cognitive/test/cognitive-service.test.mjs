@@ -58,7 +58,57 @@ test('stable physical OEE produces monitoring learning and operational continuit
   assert.equal(result.learning.metrics.availability.trend, 'stable');
   assert.equal(result.recommendation.category, 'continue_operation');
   assert.equal(result.functionalImpact.capability, 'MaterialTransport');
+  assert.match(result.recommendation.recommendedAction, /monitoring/i);
+  assert.match(result.recommendation.rationale, /dominant measured OEE loss/i);
+  assert.ok(result.recommendation.evidence.some((item) => item.startsWith('currentOee=')));
 });
+
+test('performance degradation recommends investigation based on measured loss and cycle time', () => {
+  const result = analyzeHistory({ ...context, oee: series([0.94, 0.92, 0.88, 0.82, 0.72, 0.6], 'performance') });
+  assert.equal(result.reasoning.dominantLoss, 'performance');
+  assert.match(result.recommendation.recommendedAction, /performance loss/i);
+  assert.match(result.recommendation.recommendedAction, /cycle-time/i);
+  assert.match(result.recommendation.rationale, /latest aggregated cycle time is 2020 ms/i);
+  assert.doesNotMatch(result.recommendation.rationale, /confirmed|motor defect|mechanical failure/i);
+});
+
+test('STOP recommendation never advises operation as if the CPS were running', () => {
+  const result = analyzeHistory({
+    ...context,
+    status: { ...context.status, operationalState: 'STOPPED' },
+    oee: series([0.9, 0.88, 0.86, 0.82, 0.78, 0.72], 'performance'),
+  });
+  assert.match(result.recommendation.text, /stopped condition/i);
+  assert.match(result.recommendation.recommendedAction, /stopped condition/i);
+  assert.doesNotMatch(result.recommendation.text, /continue controlled operation/i);
+  assert.equal(result.recommendation.execution, 'not_authorized');
+});
+
+test('ALARM produces inspection advice without authorizing Return or a command', () => {
+  const result = analyzeHistory({
+    ...context,
+    data: { ...context.data, AlarmSignal: true },
+    oee: series([0.9, 0.88, 0.86, 0.82, 0.78, 0.72], 'availability'),
+  });
+  assert.match(result.recommendation.recommendedAction, /Inspect the recorded alarm condition/i);
+  assert.match(result.recommendation.recommendedAction, /human evaluation/i);
+  assert.equal(result.recommendation.requiresGovernance, true);
+  assert.equal(result.recommendation.execution, 'not_authorized');
+  assert.doesNotMatch(JSON.stringify(result.recommendation), /cpslai1\/cmd/i);
+});
+
+for (const operationalState of ['MAINTENANCE', 'RETURN']) {
+  test(`${operationalState} recommendation remains advisory and state-aware`, () => {
+    const result = analyzeHistory({
+      ...context,
+      status: { ...context.status, operationalState },
+      oee: series([0.9, 0.88, 0.86, 0.82, 0.78, 0.72], 'performance'),
+    });
+    assert.match(result.recommendation.text, new RegExp(operationalState, 'i'));
+    assert.match(result.recommendation.rationale, new RegExp(`reported operational state is ${operationalState}`, 'i'));
+    assert.doesNotMatch(result.recommendation.recommendedAction, /authorize/i);
+  });
+}
 
 for (const metric of ['availability', 'performance', 'quality']) {
   test(`${metric} degradation is distinguished from the other APQ losses`, () => {
@@ -108,6 +158,10 @@ test('insufficient evidence suppresses prediction and controlled recommendations
   assert.equal(result.learning.state, 'insufficient_evidence');
   assert.equal(result.prediction.state, 'not_generated');
   assert.equal(result.recommendation.requiresGovernance, false);
+  assert.equal(result.recommendation.execution, 'not_applicable');
+  assert.match(result.recommendation.recommendedAction, /Collect additional valid OEE evidence/i);
+  assert.match(result.recommendation.rationale, /insufficient/i);
+  assert.doesNotMatch(result.recommendation.rationale, /confirmed/i);
 });
 
 test('performance after a PPU event is compared only when before and after evidence exists', () => {
@@ -144,6 +198,9 @@ test('MQTT contract is compatible with the ACSM learning envelope and excludes p
   assert.ok(result.evidence);
   assert.equal(typeof result.reasoning.recommendation, 'string');
   assert.equal(typeof result.recommendation, 'object');
+  assert.equal(typeof result.recommendation.recommendedAction, 'string');
+  assert.equal(typeof result.recommendation.rationale, 'string');
+  assert.ok(Array.isArray(result.recommendation.evidence));
   assert.equal(assertCognitiveEnvelope(result), result);
   assert.deepEqual(INPUT_TOPICS, ['cpslai1/oee', 'cpslai1/status', 'cpslai1/data', 'cpslai1/intervention']);
   assert.doesNotMatch(JSON.stringify(result), /cpslai1\/cmd/i);
@@ -264,16 +321,28 @@ test('service is disabled by default and active runtime only subscribes to read 
   class FakeClient extends EventEmitter {
     subscriptions = [];
     publications = [];
-    subscribe(topics) { this.subscriptions.push(...topics); }
-    publish(topic, payload, options) { this.publications.push({ topic, payload: JSON.parse(payload), options }); }
+    subscribe(topics, options, callback) {
+      this.subscriptions.push(...topics);
+      callback?.(null, topics.map((topic) => ({ topic, qos: options.qos })));
+    }
+    publish(topic, payload, options, callback) {
+      this.publications.push({ topic, payload: JSON.parse(payload), options });
+      callback?.(null);
+    }
     end(_force, _options, callback) { callback(); }
   }
   const client = new FakeClient();
+  const diagnosticLines = [];
+  const logger = {
+    info: (line) => diagnosticLines.push(line),
+    warn: (line) => diagnosticLines.push(line),
+    error: (line) => diagnosticLines.push(line),
+  };
   const config = {
     ...loadConfig({ CPSLAI1_COGNITIVE_ENABLED: 'true' }), enabled: true,
     historyBaseUrl: '', minimumSamples: 5, maxSamples: 20, bucketMs: 60000, horizonMs: 300000, publicationIntervalMs: 30000,
   };
-  const stop = await startService(config, { mqttConnect: () => client, analysis: new CognitiveAnalysis(config) });
+  const stop = await startService(config, { mqttConnect: () => client, analysis: new CognitiveAnalysis(config), logger });
   client.emit('connect');
   assert.deepEqual(client.subscriptions, INPUT_TOPICS);
   client.emit('message', 'cpslai1/status', Buffer.from(JSON.stringify(context.status)));
@@ -287,9 +356,17 @@ test('service is disabled by default and active runtime only subscribes to read 
   assert.equal(client.publications[2].payload.learning.state, 'data_unavailable');
   assert.equal(client.publications[2].payload.prediction.state, 'not_generated');
   assert.equal(client.publications[2].payload.recommendation.requiresGovernance, false);
+  assert.ok(client.publications.every((item) => typeof item.payload.recommendation.recommendedAction === 'string'));
+  assert.ok(client.publications.every((item) => typeof item.payload.recommendation.rationale === 'string'));
+  assert.ok(client.publications.every((item) => Array.isArray(item.payload.recommendation.evidence)));
   assert.ok(client.publications.every((item) => item.topic === OUTPUT_TOPIC));
   assert.ok(client.publications.every((item) => item.options.retain === false));
   assert.ok(client.publications.every((item) => !item.topic.includes('/cmd')));
+  assert.ok(diagnosticLines.some((line) => line.startsWith('[COGNITIVE_START]')));
+  assert.ok(diagnosticLines.some((line) => line.includes('[COGNITIVE_SUBSCRIBED] cpslai1/oee:1')));
+  assert.ok(diagnosticLines.some((line) => line.includes('[COGNITIVE_INPUT_RECEIVED]')));
+  assert.ok(diagnosticLines.some((line) => line.includes('[COGNITIVE_EVALUATED]')));
+  assert.ok(diagnosticLines.some((line) => line.includes('[COGNITIVE_PUBLISHED]')));
   await stop();
 });
 

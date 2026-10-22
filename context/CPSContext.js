@@ -47,6 +47,11 @@ import {
   CPS_SYNTHETIC_MAX_AGE_MS,
   normalizeCpsSyntheticIndicator,
 } from '../lib/acsm/cpsLai3SyntheticIndicators.mjs';
+import {
+  normalizeCpsLai1Health,
+  normalizeCpsLai1Prediction,
+} from '../lib/hcm/cpsLai1EpisodeContext.mjs';
+import { buildCpsLai1CognitiveProvenance } from '../lib/hcm/cognitiveProvenance.mjs';
 import { publishUnplugNotificationIfAvailable } from '../lib/acsm/unplugNotification.mjs';
 import {
   buildCpsLai2TechnicalHealth,
@@ -61,6 +66,10 @@ import {
   normalizeRegisteredCpsLifecycle,
   shouldPublishCpsLai1Lifecycle,
 } from '../lib/acsm/cpsLifecycleMqtt.mjs';
+import {
+  buildCognitiveTemporalPatch,
+  shouldAcceptCognitiveSnapshot,
+} from '../lib/analytics/cognitiveTemporalState.mjs';
 const CPSContext = createContext(undefined);
 const ACTIVE_ACSM = getActiveAcsmConfig();
 const ACSM_TOPICS = ACTIVE_ACSM.topics;
@@ -3903,6 +3912,12 @@ export const CPSProvider = ({ children, acsmId, config }) => {
         payload.reasoning?.recommendation ||
         payload.learning?.recommendation ||
         'Local governable recommendation.';
+      const isCpsLai1 = normalizeCpsId(payload.cpsId) === 'cpslai1';
+      const health = isCpsLai1 ? normalizeCpsLai1Health(payload.health) : null;
+      const prediction = isCpsLai1
+        ? normalizeCpsLai1Prediction(payload.prediction || payload.forecast)
+        : null;
+      const provenance = isCpsLai1 ? buildCpsLai1CognitiveProvenance(payload) : null;
       const response = await fetch(`${HCM_API_BASE}/episode/open`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -3914,6 +3929,7 @@ export const CPSProvider = ({ children, acsmId, config }) => {
           recommendation,
           risk: payload.reasoning?.riskLevel || payload.learning?.state || null,
           oee: payload.oee?.oee ?? payload.oee?.current ?? payload.oee ?? null,
+          ...(health ? { health } : {}),
           contextSnapshot: payload,
         }),
       });
@@ -3922,8 +3938,15 @@ export const CPSProvider = ({ children, acsmId, config }) => {
       if (!response.ok || !episodeId) return null;
 
       const events = [
-        ['learning', payload.learning],
-        ['reasoning', payload.reasoning],
+        ['learning', payload.learning && provenance
+          ? { ...payload.learning, provenance: provenance.learning }
+          : payload.learning],
+        ['reasoning', payload.reasoning && provenance
+          ? { ...payload.reasoning, provenance: provenance.reasoning }
+          : payload.reasoning],
+        ['prediction', prediction && provenance
+          ? { ...prediction, provenance: provenance.prediction }
+          : prediction],
         ['recommendation', {
           recommendation,
           governableAction: payload.governableAction,
@@ -3931,6 +3954,7 @@ export const CPSProvider = ({ children, acsmId, config }) => {
           variation: payload.variation,
           requestedValue: payload.requestedValue,
           unit: payload.unit || '%',
+          ...(provenance ? { provenance: provenance.recommendation } : {}),
         }],
       ].filter(([, content]) => content);
 
@@ -5973,15 +5997,18 @@ export const CPSProvider = ({ children, acsmId, config }) => {
 
         if (!normalized?.cpsId) return;
 
-        const currentLearningTimestamp = cpsAnalyticsRef.current?.[normalized.cpsId]?.lastUpdate;
-        if (!isNewerSnapshot(parsed?.ts ?? parsed?.timestamp, currentLearningTimestamp)) return;
+        const existingAnalytics = cpsAnalyticsRef.current?.[normalized.cpsId] || {};
+        const cognitiveTimestamp = parsed?.ts ?? parsed?.timestamp ?? normalized?.lastUpdate;
+        if (!shouldAcceptCognitiveSnapshot({
+          incomingTimestamp: cognitiveTimestamp,
+          lastCognitiveTimestamp: existingAnalytics?.cognitiveLastUpdate,
+        })) return;
 
         if (!ownerCanIngestCognitivePayload) {
           patchExplicitOperationModeOnly();
           return;
         }
 
-        const existingAnalytics = cpsAnalyticsRef.current?.[normalized.cpsId] || {};
         const baselineEvidence = extractLocalBaselineEvidence(normalized);
         const operationalDataPatch = owner
           ? {
@@ -6021,7 +6048,9 @@ export const CPSProvider = ({ children, acsmId, config }) => {
             }
           : null;
 
-        const nextAnalytics = mergeCpsAnalyticsEntry(existingAnalytics, {
+        const nextAnalytics = mergeCpsAnalyticsEntry(existingAnalytics, buildCognitiveTemporalPatch({
+          existing: existingAnalytics,
+          incoming: {
           cpsId: normalized.cpsId,
           cpsName: normalized?.cpsName || existingAnalytics?.cpsName || normalized.cpsId,
           learning: normalized?.learning,
@@ -6041,7 +6070,9 @@ export const CPSProvider = ({ children, acsmId, config }) => {
           prediction: normalized?.prediction,
           recommendation: normalized?.recommendation,
           lastUpdate: normalized?.lastUpdate || new Date().toISOString(),
-        });
+          },
+          incomingTimestamp: cognitiveTimestamp,
+        }));
         const knowledgeRegistrationPayload = {
           cpsId: normalized.cpsId,
           source: normalized?.reasoning ? 'reasoning' : normalized?.learning ? 'learning' : 'cps',
@@ -6084,6 +6115,9 @@ export const CPSProvider = ({ children, acsmId, config }) => {
               normalized?.learning?.requestedValue ??
               null,
             unit: normalized?.unit || normalized?.reasoning?.unit || normalized?.learning?.unit || null,
+            ...(normalized.cpsId === 'cpslai1'
+              ? { provenance: buildCpsLai1CognitiveProvenance(normalized) }
+              : {}),
           },
         };
         const governableRecommendation = extractGovernableRecommendation({
@@ -6096,6 +6130,7 @@ export const CPSProvider = ({ children, acsmId, config }) => {
             const episodeId = await openLocalCognitiveEpisodeForRecommendation({
               ...normalized,
               ...nextAnalytics,
+              health: owner?.health,
               governableAction: governableRecommendation.action,
               action: governableRecommendation.action,
               variation: governableRecommendation.variation,

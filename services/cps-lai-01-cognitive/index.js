@@ -80,23 +80,55 @@ export async function preloadHistory(analysis, config) {
 export async function startService(config = loadConfig(), dependencies = {}) {
   if (!config.enabled) throw new Error('CPS-LAI-01 cognitive service is disabled. Set CPSLAI1_COGNITIVE_ENABLED=true only for an approved experiment.');
   const connect = dependencies.mqttConnect || mqtt.connect;
+  const logger = dependencies.logger || console;
   const analysis = dependencies.analysis || new CognitiveAnalysis(config);
   const publication = dependencies.publication || new PublicationController({ minimumIntervalMs: config.publicationIntervalMs });
+  let receivedCount = 0;
+  let lastDecisionReason = null;
   await preloadHistory(analysis, config);
+  logger.info(`[COGNITIVE_START] clientId=${config.clientId} broker=${config.mqttUrl} windowMs=${config.bucketMs} minimumSamples=${config.minimumSamples}`);
   const client = connect(config.mqttUrl, {
     clientId: config.clientId, username: config.mqttUsername, password: config.mqttPassword,
     reconnectPeriod: 5000, clean: true,
   });
-  client.on('connect', () => client.subscribe(INPUT_TOPICS, { qos: 1 }));
+  client.on('connect', () => {
+    logger.info(`[COGNITIVE_MQTT_CONNECTED] clientId=${config.clientId}`);
+    client.subscribe([...INPUT_TOPICS], { qos: 1 }, (error, granted = []) => {
+      if (error) {
+        logger.error(`[COGNITIVE_SUBSCRIBE_ERROR] ${error.message}`);
+        return;
+      }
+      const subscriptions = granted.map(({ topic, qos }) => `${topic}:${qos}`).join(',');
+      logger.info(`[COGNITIVE_SUBSCRIBED] ${subscriptions}`);
+    });
+  });
+  client.on('error', (error) => logger.error(`[COGNITIVE_MQTT_ERROR] ${error.message}`));
+  client.on('reconnect', () => logger.warn('[COGNITIVE_MQTT_RECONNECT]'));
+  client.on('offline', () => logger.warn('[COGNITIVE_MQTT_OFFLINE]'));
+  client.on('close', () => logger.warn('[COGNITIVE_MQTT_CLOSED]'));
   client.on('message', async (topic, bytes) => {
     try {
+      receivedCount += 1;
       const envelope = analysis.ingest(topic, parseMqttPayload(bytes));
+      if (receivedCount === 1 || receivedCount % 30 === 0) {
+        logger.info(`[COGNITIVE_INPUT_RECEIVED] count=${receivedCount} topic=${topic} timestamp=${envelope.evidenceWindow?.to ?? envelope.timestamp} samples=${envelope.evidenceWindow?.rawSampleCount ?? envelope.evidenceWindow?.sampleCount ?? 0}`);
+      }
       if (topic !== 'cpslai1/oee') return;
       const decision = publication.shouldPublish(envelope);
+      if (decision.publish || decision.reason !== lastDecisionReason || receivedCount % 30 === 0) {
+        logger.info(`[COGNITIVE_EVALUATED] samples=${envelope.evidenceWindow?.rawSampleCount ?? envelope.evidenceWindow?.sampleCount ?? 0} learning=${envelope.learning?.state} prediction=${envelope.prediction?.state} publish=${decision.publish} reason=${decision.reason}`);
+      }
+      lastDecisionReason = decision.reason;
       if (!decision.publish) return;
-      client.publish(OUTPUT_TOPIC, JSON.stringify(envelope), { qos: 1, retain: false });
+      client.publish(OUTPUT_TOPIC, JSON.stringify(envelope), { qos: 1, retain: false }, (error) => {
+        if (error) {
+          logger.error(`[COGNITIVE_PUBLISH_ERROR] topic=${OUTPUT_TOPIC} ${error.message}`);
+          return;
+        }
+        logger.info(`[COGNITIVE_PUBLISHED] topic=${OUTPUT_TOPIC} timestamp=${envelope.timestamp} learning=${envelope.learning?.state} reason=${decision.reason}`);
+      });
     } catch (error) {
-      console.error(`[COGNITIVE_INPUT_REJECTED] ${topic}: ${error.message}`);
+      logger.error(`[COGNITIVE_INPUT_REJECTED] ${topic}: ${error.message}`);
     }
   });
   return async () => new Promise((resolve) => client.end(false, {}, resolve));

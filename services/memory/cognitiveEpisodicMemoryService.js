@@ -1,6 +1,8 @@
 import fs from 'fs';
 import path from 'path';
 import crypto from 'crypto';
+import { retrieveLevel1Experiences as evaluateLevel1Experiences } from '../../lib/hcm/experienceRetrieval.mjs';
+import { buildHumanProvenance, resolveHumanContributor } from '../../lib/hcm/cognitiveProvenance.mjs';
 
 const DEFAULT_TIMEOUT_MS = 60 * 60 * 1000;
 const DEFAULT_PARTIAL_GAIN_THRESHOLD = 0.01;
@@ -14,6 +16,7 @@ const VALID_EVENT_TYPES = new Set([
   'decision',
   'action',
   'feedback',
+  'human_observation',
   'effectiveness',
   'experience_learned',
   'ppu_event',
@@ -38,6 +41,7 @@ const IMMUTABLE_KNOWLEDGE_FIELDS = new Set([
 
 const inMemoryStore = { episodes: [], events: [], decisions: [], effectiveness: [], knowledgeItems: [] };
 const HCM_READ_CACHE_KEY = '__acsmHcmReadCache';
+const ownedWriterLeases = new Map();
 
 const dataFilePath = () =>
   process.env.HCM_STORE_PATH || path.join(process.cwd(), 'data', 'hcm-store.json');
@@ -95,6 +99,86 @@ const normalizeStore = (store = {}) => ({
   knowledgeItems: toArray(store.knowledgeItems),
 });
 
+const repositoryError = (message, cause, code = 'HCM_REPOSITORY_UNAVAILABLE') => {
+  const error = new Error(message, cause ? { cause } : undefined);
+  error.status = 503;
+  error.code = code;
+  return error;
+};
+
+const processIsAlive = (pid) => {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+const acquireWriterLease = (file) => {
+  const lockPath = `${file}.writer.lock`;
+  if (ownedWriterLeases.get(file) === lockPath && fs.existsSync(lockPath)) return;
+
+  const claim = () => {
+    fs.mkdirSync(lockPath);
+    fs.writeFileSync(
+      path.join(lockPath, 'owner.json'),
+      `${JSON.stringify({ pid: process.pid, acquiredAt: nowIso(), repository: path.resolve(file) }, null, 2)}\n`,
+      { encoding: 'utf8', flag: 'wx' }
+    );
+    ownedWriterLeases.set(file, lockPath);
+  };
+
+  try {
+    claim();
+    return;
+  } catch (error) {
+    if (error?.code !== 'EEXIST') {
+      throw repositoryError('Unable to acquire the HCM repository writer lease.', error, 'HCM_WRITER_LEASE_FAILED');
+    }
+  }
+
+  let owner = {};
+  try {
+    owner = JSON.parse(fs.readFileSync(path.join(lockPath, 'owner.json'), 'utf8'));
+  } catch (error) {
+    throw repositoryError('The HCM writer lease exists but its owner cannot be verified.', error, 'HCM_WRITER_LEASE_UNVERIFIED');
+  }
+
+  if (owner.pid === process.pid) {
+    ownedWriterLeases.set(file, lockPath);
+    return;
+  }
+  if (processIsAlive(Number(owner.pid))) {
+    throw repositoryError(
+      `HCM repository writes are owned by process ${owner.pid}; this process is read-only.`,
+      null,
+      'HCM_WRITER_ALREADY_ACTIVE'
+    );
+  }
+
+  const stalePath = `${lockPath}.stale-${Date.now()}-${owner.pid || 'unknown'}`;
+  try {
+    fs.renameSync(lockPath, stalePath);
+    claim();
+  } catch (error) {
+    throw repositoryError('Unable to replace a stale HCM writer lease safely.', error, 'HCM_WRITER_LEASE_FAILED');
+  }
+};
+
+process.once('exit', () => {
+  for (const [file, lockPath] of ownedWriterLeases) {
+    try {
+      const owner = JSON.parse(fs.readFileSync(path.join(lockPath, 'owner.json'), 'utf8'));
+      if (owner.pid === process.pid) fs.rmSync(lockPath, { recursive: true, force: true });
+    } catch {
+      // Preserve an unverifiable lock for manual inspection rather than removing another writer's lease.
+    }
+    ownedWriterLeases.delete(file);
+  }
+});
+
 const getReadCache = () => {
   if (!globalThis[HCM_READ_CACHE_KEY]) {
     globalThis[HCM_READ_CACHE_KEY] = { file: '', mtimeMs: -1, size: -1, store: null };
@@ -126,22 +210,43 @@ const readStore = ({ cached = false } = {}) => {
       cache.store = store;
     }
     return store;
-  } catch {
-    return normalizeStore(inMemoryStore);
+  } catch (error) {
+    throw repositoryError(
+      'The HCM repository could not be read or parsed; it was not treated as an empty writable store.',
+      error,
+      'HCM_REPOSITORY_PARSE_FAILED'
+    );
   }
 };
 
 const writeStore = (store) => {
   const normalized = normalizeStore(store);
+  const file = dataFilePath();
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  acquireWriterLease(file);
+  const temporaryFile = `${file}.${process.pid}.${crypto.randomUUID()}.tmp`;
+  try {
+    const descriptor = fs.openSync(temporaryFile, 'wx');
+    try {
+      fs.writeFileSync(descriptor, `${JSON.stringify(normalized, null, 2)}\n`, 'utf8');
+      fs.fsyncSync(descriptor);
+    } finally {
+      fs.closeSync(descriptor);
+    }
+    fs.renameSync(temporaryFile, file);
+  } catch (error) {
+    try {
+      fs.unlinkSync(temporaryFile);
+    } catch {
+      // The temporary file may not have been created or may already have been renamed.
+    }
+    throw repositoryError('The HCM repository atomic write failed.', error, 'HCM_ATOMIC_WRITE_FAILED');
+  }
   inMemoryStore.episodes = normalized.episodes;
   inMemoryStore.events = normalized.events;
   inMemoryStore.decisions = normalized.decisions;
   inMemoryStore.effectiveness = normalized.effectiveness;
   inMemoryStore.knowledgeItems = normalized.knowledgeItems;
-
-  const file = dataFilePath();
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(file, `${JSON.stringify(normalized, null, 2)}\n`, 'utf-8');
   const stat = fs.statSync(file);
   const cache = getReadCache();
   cache.file = file;
@@ -323,6 +428,64 @@ const buildOriginalKnowledge = (payload = {}) => {
 const getKnowledgeItem = (store, knowledgeId) =>
   store.knowledgeItems.find((item) => item.knowledgeId === knowledgeId) || null;
 
+const validateKnowledgeAssociation = (store, knowledgeItem, episodeId) => {
+  const id = safeText(episodeId);
+  const episode = store.episodes.find((item) => item.episodeId === id);
+  if (!episode) {
+    const error = new Error('A valid episodeId is required to associate HCM knowledge.');
+    error.status = 404;
+    throw error;
+  }
+  if (episode.status !== 'open') {
+    const error = new Error('Knowledge can only be associated with an open HCM episode.');
+    error.status = 409;
+    throw error;
+  }
+  if (normalizeCpsId(episode.targetCps) !== normalizeCpsId(knowledgeItem.cpsId)) {
+    const error = new Error('Knowledge and episode must belong to the same CPS.');
+    error.status = 409;
+    throw error;
+  }
+  if (safeText(knowledgeItem.source).toLowerCase() !== 'level1') {
+    const error = new Error('Only Level 1 knowledge can be associated with an HCM episode.');
+    error.status = 422;
+    throw error;
+  }
+  if (knowledgeItem.episodeId && knowledgeItem.episodeId !== id) {
+    const error = new Error('Knowledge is already associated with another HCM episode.');
+    error.status = 409;
+    throw error;
+  }
+  return episode;
+};
+
+export const associateKnowledgeItem = (knowledgeId, payload = {}) => {
+  const store = readStore();
+  const item = getKnowledgeItem(store, safeText(knowledgeId));
+  if (!item) {
+    const error = new Error('Knowledge item not found.');
+    error.status = 404;
+    throw error;
+  }
+
+  const episodeId = safeText(payload.episodeId);
+  validateKnowledgeAssociation(store, item, episodeId);
+  if (item.episodeId === episodeId) {
+    return { knowledgeItem: clone(item), episode: getCompleteEpisode(store, episodeId), reused: true };
+  }
+
+  const associated = { ...item, episodeId, associatedAt: nowIso() };
+  store.knowledgeItems = store.knowledgeItems.map((candidate) =>
+    candidate.knowledgeId === associated.knowledgeId ? associated : candidate
+  );
+  writeStore(store);
+  return {
+    knowledgeItem: clone(associated),
+    episode: getCompleteEpisode(store, episodeId),
+    reused: false,
+  };
+};
+
 export const openEpisode = (payload = {}, options = {}) => {
   const store = readStore();
   if (markTimedOutEpisodes(store, options)) writeStore(store);
@@ -345,6 +508,9 @@ export const openEpisode = (payload = {}, options = {}) => {
       metrics: inferred.metrics,
       oee: inferred.metrics.oee ?? existing.oee,
       targetOEE: inferred.targetOEE ?? existing.targetOEE,
+      ...(toObject(payload.health).value !== undefined || toObject(payload.health).state !== undefined
+        ? { health: clone(payload.health) }
+        : {}),
       contextSnapshot: { ...toObject(existing.contextSnapshot), ...toObject(payload.contextSnapshot ?? payload) },
       updatedAt: nowIso(),
     };
@@ -368,6 +534,9 @@ export const openEpisode = (payload = {}, options = {}) => {
     targetOEE: inferred.targetOEE,
     risk: inferred.risk,
     recommendation: safeText(inferred.recommendation),
+    ...(toObject(payload.health).value !== undefined || toObject(payload.health).state !== undefined
+      ? { health: clone(payload.health) }
+      : {}),
     contextSnapshot: clone(payload.contextSnapshot ?? payload),
   };
 
@@ -376,7 +545,7 @@ export const openEpisode = (payload = {}, options = {}) => {
   return { episode: getCompleteEpisode(store, episode.episodeId), reused: false };
 };
 
-export const registerEvent = (payload = {}) => {
+export const registerEvent = (payload = {}, options = {}) => {
   const store = readStore();
   const episodeId = safeText(payload.episodeId);
   const rawSource = safeText(payload.source, 'acsm1').toLowerCase();
@@ -394,13 +563,49 @@ export const registerEvent = (payload = {}) => {
     throw error;
   }
 
+  const timestamp = safeText(payload.timestamp, nowIso());
+  let content = clone(payload.content ?? {});
+  const humanContribution = eventType === 'human_observation' ||
+    eventType === 'feedback' && safeText(payload.contributionType ?? content.contributionType).toLowerCase() === 'human';
+  if (humanContribution && normalizeCpsId(store.episodes.find((episode) => episode.episodeId === episodeId)?.targetCps) === 'cpslai1') {
+    const contributor = resolveHumanContributor({
+      authenticatedIdentity: options.authenticatedIdentity,
+      declaredIdentity: payload.observedBy ?? content.observedBy ?? payload.contributedBy ?? content.contributedBy,
+    });
+    content = {
+      ...content,
+      contributionType: 'human',
+      contributor,
+      provenance: buildHumanProvenance({
+        origin: contributor.subject,
+        timestamp,
+        reference: contributor.authenticationId,
+      }),
+    };
+  }
+  const contentSignature = eventType === 'prediction'
+    ? crypto.createHash('sha256').update(stableStringify(content)).digest('hex')
+    : null;
+  if (contentSignature) {
+    const existing = store.events.find(
+      (event) => event.episodeId === episodeId &&
+        event.eventType === eventType &&
+        (event.contentSignature ||
+          crypto.createHash('sha256').update(stableStringify(event.content)).digest('hex')) === contentSignature
+    );
+    if (existing) {
+      return { event: clone(existing), episode: getCompleteEpisode(store, episodeId), reused: true };
+    }
+  }
+
   const event = {
     eventId: makeId('hcm_event'),
     episodeId,
-    timestamp: safeText(payload.timestamp, nowIso()),
+    timestamp,
     source,
     eventType,
-    content: clone(payload.content ?? {}),
+    content,
+    ...(contentSignature ? { contentSignature } : {}),
   };
 
   store.events.push(event);
@@ -408,25 +613,74 @@ export const registerEvent = (payload = {}) => {
   return { event, episode: getCompleteEpisode(store, episodeId) };
 };
 
-export const registerDecision = (payload = {}) => {
+export const registerDecision = (payload = {}, options = {}) => {
   const store = readStore();
   const episodeId = safeText(payload.episodeId);
-  if (!episodeId || !store.episodes.some((episode) => episode.episodeId === episodeId)) {
+  const episode = store.episodes.find((item) => item.episodeId === episodeId);
+  if (!episode) {
     const error = new Error('A valid episodeId is required to register an HCM decision.');
     error.status = 404;
     throw error;
   }
 
+  const contributor = resolveHumanContributor({
+    authenticatedIdentity: options.authenticatedIdentity,
+    declaredIdentity: payload.decidedBy,
+  });
+  const decidedBy = safeText(contributor.subject);
+  const forbiddenIdentities = new Set(['anonymous', 'unknown', 'human-operator', 'operator']);
+  if (!decidedBy || forbiddenIdentities.has(decidedBy.toLowerCase())) {
+    const error = new Error('An explicit, non-placeholder operator identity is required for a human HCM decision.');
+    error.status = 400;
+    throw error;
+  }
+  if (safeText(payload.decisionType, 'human').toLowerCase() !== 'human') {
+    const error = new Error('This HCM decision endpoint accepts only explicit human decisions.');
+    error.status = 422;
+    throw error;
+  }
+
+  const targetCps = normalizeCpsId(payload.targetCps ?? payload.cpsId ?? episode.targetCps);
+  if (!targetCps || targetCps !== normalizeCpsId(episode.targetCps)) {
+    const error = new Error('Decision targetCps must match the HCM episode targetCps.');
+    error.status = 409;
+    throw error;
+  }
+  const action = safeText(payload.action ?? payload.strategy);
+  const rationale = safeText(payload.rationale);
+  if (!action || !rationale) {
+    const error = new Error('Human HCM decisions require both action and rationale.');
+    error.status = 400;
+    throw error;
+  }
+
+  const decidedAt = safeText(payload.decidedAt || payload.timestamp, nowIso());
+
   const decision = {
     decisionId: makeId('hcm_decision'),
     episodeId,
-    timestamp: safeText(payload.timestamp, nowIso()),
+    timestamp: decidedAt,
+    decisionType: 'human',
+    decidedBy,
+    decidedAt,
+    authenticationId: contributor.authenticationId || null,
+    identitySource: contributor.authenticated ? 'SERVER_SESSION' : 'EXPLICIT_OPERATOR',
+    contributor,
     decisionSource: safeText(payload.decisionSource || payload.source, 'acsm1'),
-    targetCps: safeText(payload.targetCps ?? payload.cpsId),
-    action: safeText(payload.action ?? payload.strategy, 'unspecified_action'),
+    targetCps,
+    action,
     recommendation: safeText(payload.recommendation),
-    rationale: safeText(payload.rationale),
+    rationale,
     expectedGain: toFiniteNumber(payload.expectedGain, null),
+    ...(targetCps === 'cpslai1'
+      ? {
+          provenance: buildHumanProvenance({
+            origin: decidedBy,
+            timestamp: decidedAt,
+            reference: contributor.authenticationId,
+          }),
+        }
+      : {}),
   };
 
   store.decisions.push(decision);
@@ -459,6 +713,14 @@ export const registerEffectiveness = (payload = {}) => {
     error.status = 404;
     throw error;
   }
+  const feedbackEvents = store.events.filter(
+    (event) => event.episodeId === episodeId && event.eventType === 'feedback'
+  );
+  if (!feedbackEvents.length) {
+    const error = new Error('A persisted feedback event is required before registering HCM effectiveness.');
+    error.status = 409;
+    throw error;
+  }
 
   const before = extractMetrics({
     metrics: payload.beforeMetrics,
@@ -468,19 +730,35 @@ export const registerEffectiveness = (payload = {}) => {
     quality: payload.beforeQuality,
   });
   const after = extractMetrics({
-    metrics: payload.afterMetrics ?? payload.feedback,
-    globalOEE: payload.afterGlobalOEE ?? payload.feedback?.globalOEE,
-    availability: payload.afterAvailability ?? payload.feedback?.availability,
-    performance: payload.afterPerformance ?? payload.feedback?.performance,
-    quality: payload.afterQuality ?? payload.feedback?.quality,
+    metrics: payload.afterMetrics,
+    globalOEE: payload.afterGlobalOEE,
+    availability: payload.afterAvailability,
+    performance: payload.afterPerformance,
+    quality: payload.afterQuality,
   });
   before.oee = before.oee ?? toFiniteNumber(payload.beforeGlobalOEE, episode.oee);
-  after.oee = after.oee ?? toFiniteNumber(payload.afterGlobalOEE ?? payload.feedback?.globalOEE);
+  after.oee = after.oee ?? toFiniteNumber(payload.afterGlobalOEE);
 
-  if (after.oee === null) {
-    const error = new Error('A valid afterGlobalOEE or afterMetrics.oee is required to register HCM effectiveness.');
+  if (before.oee === null || after.oee === null) {
+    const error = new Error('Comparable before and after OEE metrics are required to register HCM effectiveness.');
     error.status = 400;
     throw error;
+  }
+  for (const [windowLabel, metrics] of [['before', before], ['after', after]]) {
+    for (const metric of ['availability', 'performance', 'quality', 'oee']) {
+      if (metrics[metric] !== null && (metrics[metric] < 0 || metrics[metric] > 1)) {
+        const error = new Error(`${windowLabel} ${metric} must be an absolute value between 0 and 1.`);
+        error.status = 400;
+        throw error;
+      }
+    }
+  }
+  for (const metric of ['availability', 'performance', 'quality']) {
+    if ((before[metric] === null) !== (after[metric] === null)) {
+      const error = new Error(`Metric ${metric} must be present in both beforeMetrics and afterMetrics.`);
+      error.status = 400;
+      throw error;
+    }
   }
 
   const gains = {
@@ -491,9 +769,85 @@ export const registerEffectiveness = (payload = {}) => {
     healthChange: toFiniteNumber(payload.healthChange, null),
   };
   const threshold = toFiniteNumber(payload.partialGainThreshold, DEFAULT_PARTIAL_GAIN_THRESHOLD);
+  const requestedProvenance = toObject(payload.evidenceProvenance);
+  const genericEvidence = /^(?:evidence|physical evidence|evidence physical|source|reference|test|demo|synthetic|n\/?a|unknown|none|t\d+|\d+)$/i;
+  const descriptiveEvidenceText = (value) => {
+    const text = safeText(value);
+    return text.length >= 5 && /[a-z]/i.test(text) && !genericEvidence.test(text);
+  };
+  const normalizeEvidenceProvenance = (windowName) => {
+    const evidence = toObject(requestedProvenance[windowName]);
+    const requestedClassification = safeText(evidence.classification, 'UNKNOWN').toUpperCase();
+    const classification = ['PHYSICAL', 'SYNTHETIC', 'UNKNOWN'].includes(requestedClassification)
+      ? requestedClassification
+      : 'UNKNOWN';
+    const source = safeText(evidence.source);
+    const reference = safeText(evidence.reference);
+    const interval = toObject(evidence.interval);
+    const from = Date.parse(interval.from);
+    const to = Date.parse(interval.to);
+    if (!descriptiveEvidenceText(source) || !descriptiveEvidenceText(reference)) {
+      const error = new Error(`${windowName} evidence requires descriptive source and reference values.`);
+      error.status = 400;
+      throw error;
+    }
+    if (!Number.isFinite(from) || !Number.isFinite(to) || to <= from) {
+      const error = new Error(`${windowName} evidence interval must contain valid from/to timestamps with to after from.`);
+      error.status = 400;
+      throw error;
+    }
+    const normalized = {
+      classification,
+      source,
+      reference,
+      interval: { from: new Date(from).toISOString(), to: new Date(to).toISOString() },
+    };
+    if (classification === 'SYNTHETIC') {
+      if (!descriptiveEvidenceText(evidence.scenario)) {
+        const error = new Error(`${windowName} synthetic evidence requires a descriptive scenario identifier.`);
+        error.status = 400;
+        throw error;
+      }
+      normalized.scenario = safeText(evidence.scenario);
+    }
+    if (classification === 'PHYSICAL') {
+      const verification = toObject(evidence.physicalVerification);
+      const verifiedStatus = ['PHYSICALLY_VALIDATED', 'PHYSICAL_EVIDENCE_VERIFIED'].includes(
+        safeText(verification.evidenceStatus).toUpperCase()
+      );
+      if (verification.physicalValidated !== true || !verifiedStatus || !descriptiveEvidenceText(verification.acquisitionReference)) {
+        const error = new Error(`${windowName} physical evidence requires verified acquisition metadata; a selected classification and free-text reference are insufficient.`);
+        error.status = 400;
+        throw error;
+      }
+      normalized.physicalVerification = clone(verification);
+    }
+    return normalized;
+  };
+  const evidenceProvenance = {
+    before: normalizeEvidenceProvenance('before'),
+    after: normalizeEvidenceProvenance('after'),
+  };
   const result = VALID_EFFECTIVENESS.has(payload.result) ? payload.result : classifyEffectiveness(gains.oeeGain, threshold);
   const experienceLearned = safeText(payload.experienceLearned, buildExperienceLearned({ result, oeeGain: gains.oeeGain, availabilityGain: gains.availabilityGain, targetCps: episode.targetCps }));
   const timestamp = safeText(payload.timestamp, nowIso());
+  const contentSignature = crypto
+    .createHash('sha256')
+    .update(stableStringify({ episodeId, before, after, threshold, evidenceProvenance }))
+    .digest('hex');
+  const existingEffectiveness = store.effectiveness.find((item) => item.episodeId === episodeId);
+  if (existingEffectiveness) {
+    if (existingEffectiveness.contentSignature === contentSignature) {
+      return {
+        effectiveness: clone(existingEffectiveness),
+        episode: getCompleteEpisode(store, episodeId),
+        reused: true,
+      };
+    }
+    const error = new Error('Effectiveness has already been registered for this HCM episode.');
+    error.status = 409;
+    throw error;
+  }
   const effectiveness = {
     effectivenessId: makeId('hcm_effectiveness'),
     episodeId,
@@ -504,18 +858,18 @@ export const registerEffectiveness = (payload = {}) => {
     afterGlobalOEE: after.oee,
     globalOEEGain: gains.oeeGain,
     ...gains,
+    evidenceProvenance,
     result,
     experienceLearned,
     notes: safeText(payload.notes),
+    feedbackEventId: feedbackEvents.at(-1).eventId,
+    contentSignature,
   };
 
-  if (payload.feedback !== undefined || payload.afterGlobalOEE !== undefined || payload.afterMetrics !== undefined) {
-    store.events.push({ eventId: makeId('hcm_event'), episodeId, timestamp, source: safeText(payload.feedbackSource, 'acsm1').toLowerCase(), eventType: 'feedback', content: clone(payload.feedback ?? { beforeMetrics: before, afterMetrics: after, notes: effectiveness.notes }) });
-  }
   store.events.push({ eventId: makeId('hcm_event'), episodeId, timestamp, source: 'hcm', eventType: 'effectiveness', content: clone(effectiveness) });
   store.events.push({ eventId: makeId('hcm_event'), episodeId, timestamp, source: 'hcm', eventType: 'experience_learned', content: { experienceLearned, result } });
 
-  store.effectiveness = [...store.effectiveness.filter((item) => item.episodeId !== episodeId), effectiveness];
+  store.effectiveness.push(effectiveness);
   store.episodes = store.episodes.map((item) =>
     item.episodeId === episodeId ? { ...item, status: VALID_EPISODE_STATUS.has(payload.status) ? payload.status : 'closed', closedAt: nowIso() } : item
   );
@@ -544,11 +898,13 @@ export const registerKnowledgeItem = (payload = {}) => {
   const existing = store.knowledgeItems.find(
     (item) => item.cpsId === cpsId && item.source === source && item.contentSignature === contentSignature
   );
+  const requestedEpisodeId = safeText(payload.episodeId);
 
   if (existing) {
+    if (requestedEpisodeId) validateKnowledgeAssociation(store, existing, requestedEpisodeId);
     const updated = {
       ...existing,
-      episodeId: existing.episodeId || safeText(payload.episodeId),
+      episodeId: existing.episodeId || requestedEpisodeId,
       lastSeenAt: nowIso(),
       seenCount: (existing.seenCount || 1) + 1,
     };
@@ -575,6 +931,8 @@ export const registerKnowledgeItem = (payload = {}) => {
     lastSeenAt: createdAt,
   };
 
+  if (requestedEpisodeId) validateKnowledgeAssociation(store, knowledgeItem, requestedEpisodeId);
+
   store.knowledgeItems.push(knowledgeItem);
   writeStore(store);
   return { knowledgeItem: clone(knowledgeItem), reused: false };
@@ -584,11 +942,11 @@ export const listKnowledgeItems = (filters = {}) => {
   const store = readStore({ cached: true });
   const cpsId = normalizeCpsId(filters.cpsId);
   const source = safeText(filters.source);
-  const items = store.knowledgeItems
+  const items = applyLimit(store.knowledgeItems
     .filter((item) => (!cpsId || item.cpsId === cpsId) && (!source || item.source === source))
-    .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))
+    .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt)), filters.limit)
     .map(clone);
-  return applyLimit(items, filters.limit);
+  return items;
 };
 
 export const getKnowledgeItemById = (knowledgeId) => {
@@ -596,7 +954,7 @@ export const getKnowledgeItemById = (knowledgeId) => {
   return clone(getKnowledgeItem(store, safeText(knowledgeId)));
 };
 
-export const curateKnowledgeItem = (knowledgeId, payload = {}) => {
+export const curateKnowledgeItem = (knowledgeId, payload = {}, options = {}) => {
   const immutableAttempt = Object.keys(toObject(payload)).filter((key) => IMMUTABLE_KNOWLEDGE_FIELDS.has(key));
   if (immutableAttempt.length) {
     const error = new Error('Curation cannot modify immutable knowledge fields.');
@@ -628,11 +986,26 @@ export const curateKnowledgeItem = (knowledgeId, payload = {}) => {
     throw error;
   }
 
+  const curatedAt = nowIso();
+  const contributor = resolveHumanContributor({
+    authenticatedIdentity: options.authenticatedIdentity,
+    declaredIdentity: payload.curatedBy,
+  });
   const curation = {
     status,
     comment,
-    curatedBy: safeText(payload.curatedBy, 'human-operator'),
-    curatedAt: nowIso(),
+    curatedBy: contributor.subject || null,
+    curatedAt,
+    contributor,
+    ...(normalizeCpsId(existing.cpsId) === 'cpslai1'
+      ? {
+          provenance: buildHumanProvenance({
+            origin: contributor.subject,
+            timestamp: curatedAt,
+            reference: contributor.authenticationId,
+          }),
+        }
+      : {}),
   };
   const updated = {
     ...existing,
@@ -656,6 +1029,8 @@ export const curateKnowledgeItem = (knowledgeId, payload = {}) => {
         comment: curation.comment,
         curatedBy: curation.curatedBy,
         curatedAt: curation.curatedAt,
+        contributor: curation.contributor,
+        provenance: curation.provenance,
         episodeId: updated.episodeId,
       },
     });
@@ -697,16 +1072,29 @@ export const listEffectiveness = (filters = {}) => {
   return applyLimit(effectiveness, filters.limit);
 };
 
+export const retrieveLevel1Experiences = (query = {}) => {
+  const store = readStore({ cached: true });
+  return evaluateLevel1Experiences({
+    ...store,
+    currentContext: toObject(query.currentContext),
+    currentEpisodeId: safeText(query.currentEpisodeId),
+    before: query.before,
+    limit: query.limit,
+  });
+};
+
 export const cognitiveEpisodicMemoryService = {
   openEpisode,
   registerEvent,
   registerDecision,
   registerEffectiveness,
   registerKnowledgeItem,
+  associateKnowledgeItem,
   listKnowledgeItems,
   getKnowledgeItemById,
   curateKnowledgeItem,
   listEpisodes,
   getEpisode,
   listEffectiveness,
+  retrieveLevel1Experiences,
 };

@@ -1,5 +1,5 @@
-import { openEpisode } from '../../../../../services/memory/cognitiveEpisodicMemoryService';
-import { jsonError, jsonOk, readJsonBody } from '../../_response';
+import { openEpisode } from '../../../../../services/memory/cognitiveEpisodicMemoryService.js';
+import { jsonError, jsonOk, readJsonBody } from '../../_response.js';
 
 export async function POST(request) {
   try {

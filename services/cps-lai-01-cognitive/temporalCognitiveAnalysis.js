@@ -1,4 +1,5 @@
 import { CPS_ID, MODEL_VERSION, OUTPUT_TOPIC, assertCognitiveEnvelope, copyMetadata, normalizeOeePayload, parseMqttPayload } from './contracts.js';
+import { completeRecommendation } from './recommendation.js';
 
 const metrics = ['availability', 'performance', 'quality', 'oee'];
 const clamp = (n, min = 0, max = 1) => Math.max(min, Math.min(max, n));
@@ -95,11 +96,15 @@ function ppuEvolution(samples, events) {
   return { state: 'evaluated', event: copyMetadata(event), beforeOee: round(beforeOee), afterOee: round(afterOee), change: round(afterOee - beforeOee), outcome: afterOee > beforeOee + 0.02 ? 'improved' : afterOee < beforeOee - 0.02 ? 'degraded' : 'stable' };
 }
 
-function recommendationFor(risk, evidence) {
-  if (risk === 'unknown') return { state: 'not_generated', category: 'continue_observation', text: 'Continue collecting physical operational evidence.', requiresGovernance: false };
-  if (risk === 'high') return { state: 'generated', category: 'evaluate_maintenance_or_unplug', text: 'Investigate the dominant loss and evaluate maintenance; assess Unplug only if participation safety or reliability cannot be sustained.', lifecycleEvaluations: ['maintenance', 'unplug'], requiresGovernance: true, execution: 'not_authorized', evidence };
-  if (risk === 'medium') return { state: 'generated', category: 'investigate_and_evaluate_maintenance', text: 'Continue controlled operation while investigating the dominant loss and evaluating maintenance or a later Return.', lifecycleEvaluations: ['maintenance', 'return'], requiresGovernance: true, execution: 'not_authorized', evidence };
-  return { state: 'generated', category: 'continue_operation', text: 'Maintain controlled operation and continue monitoring the evidence window.', lifecycleEvaluations: ['continue'], requiresGovernance: false, execution: 'not_applicable', evidence };
+function recommendationFor(risk, evidence, context) {
+  const base = risk === 'unknown'
+    ? { state: 'not_generated', category: 'continue_observation', text: 'Continue collecting physical operational evidence.', requiresGovernance: false }
+    : risk === 'high'
+      ? { state: 'generated', category: 'evaluate_maintenance_or_unplug', text: 'Investigate the dominant loss and evaluate maintenance; assess Unplug only if participation safety or reliability cannot be sustained.', lifecycleEvaluations: ['maintenance', 'unplug'], requiresGovernance: true, execution: 'not_authorized', evidence }
+      : risk === 'medium'
+        ? { state: 'generated', category: 'investigate_and_evaluate_maintenance', text: 'Continue controlled operation while investigating the dominant loss and evaluating maintenance or a later Return.', lifecycleEvaluations: ['maintenance', 'return'], requiresGovernance: true, execution: 'not_authorized', evidence }
+        : { state: 'generated', category: 'continue_operation', text: 'Maintain controlled operation and continue monitoring the evidence window.', lifecycleEvaluations: ['continue'], requiresGovernance: false, execution: 'not_applicable', evidence };
+  return completeRecommendation({ base, ...context });
 }
 
 export class SemanticHysteresis {
@@ -199,8 +204,18 @@ export class CognitiveAnalysis {
     const current = samples.at(-1)?.metrics; const dominantLoss = learning.ready && current ? ['availability', 'performance', 'quality'].sort((a, b) => current[a] - current[b])[0] : null;
     const alarm = this.data?.AlarmSignal === true || this.data?.evidence?.AlarmSignal?.value === true;
     const riskLevel = !learning.ready ? 'unknown' : prediction.risk === 'high' || alarm ? 'high' : prediction.risk === 'medium' || learning.patterns.length ? 'medium' : 'low';
-    const evidenceRefs = [samples.at(-1)?.timestamp, ...learning.patterns].filter(Boolean); const recommendation = recommendationFor(riskLevel, evidenceRefs);
-    const reasoning = { state: this.indicatorsUnavailable ? 'data_unavailable' : learning.ready ? 'available' : 'insufficient_evidence', dataAvailability: this.indicatorsUnavailable ? 'oee_indicators_unavailable' : 'available_or_not_yet_sufficient', physicalOperationalState: this.status?.operationalState ?? null, model: 'evidence-separated-rule-reasoning', dominantLoss, riskLevel, observations: learning.observations, inferences: learning.ready ? [`The dominant measured OEE loss is ${dominantLoss}.`] : [], hypotheses: learning.ready ? ['Operational causes require correlation with states, alarms, cycle times and interventions.'] : [], evidence: evidenceRefs, recommendation: recommendation.text, ppuEvolution: ppuEvolution(samples, this.ppuEvents), possibleConsequences: riskLevel === 'high' ? ['MaterialTransport interruption', 'Reduced CPS participation reliability'] : riskLevel === 'medium' ? ['Reduced MaterialTransport throughput', 'Potential participation instability'] : [] };
+    const evidenceRefs = [samples.at(-1)?.timestamp, ...learning.patterns].filter(Boolean);
+    const reasoning = { state: this.indicatorsUnavailable ? 'data_unavailable' : learning.ready ? 'available' : 'insufficient_evidence', dataAvailability: this.indicatorsUnavailable ? 'oee_indicators_unavailable' : 'available_or_not_yet_sufficient', physicalOperationalState: this.status?.operationalState ?? null, model: 'evidence-separated-rule-reasoning', dominantLoss, riskLevel, observations: learning.observations, inferences: learning.ready ? [`The dominant measured OEE loss is ${dominantLoss}.`] : [], hypotheses: learning.ready ? ['Operational causes require correlation with states, alarms, cycle times and interventions.'] : [], evidence: evidenceRefs, recommendation: '', ppuEvolution: ppuEvolution(samples, this.ppuEvents), possibleConsequences: riskLevel === 'high' ? ['MaterialTransport interruption', 'Reduced CPS participation reliability'] : riskLevel === 'medium' ? ['Reduced MaterialTransport throughput', 'Potential participation instability'] : [] };
+    const recommendation = recommendationFor(riskLevel, evidenceRefs, {
+      reasoning,
+      learning,
+      prediction,
+      operationalState: this.status?.operationalState,
+      alarm,
+      cycleTimeMs: samples.at(-1)?.cycleTimeMs,
+      currentMetrics: current,
+    });
+    reasoning.recommendation = recommendation.text;
     const last = this.raw.at(-1);
     const candidate = { schemaVersion: '1.1', cpsId: CPS_ID, timestamp: this.now().toISOString(), modelVersion: MODEL_VERSION, outputTopic: OUTPUT_TOPIC, learning, reasoning, prediction, recommendation,
       evidence: { window: copyMetadata(window), observations: copyMetadata(learning.observations), sourceTimestamps: this.raw.map((x) => x.timestamp), resetEvents: copyMetadata(this.resetEvents.slice(-10)), partialAvailability: copyMetadata(partialStats) },

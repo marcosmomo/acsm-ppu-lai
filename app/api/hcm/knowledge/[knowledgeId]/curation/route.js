@@ -5,7 +5,9 @@ export async function POST(request, { params }) {
   try {
     const { knowledgeId } = await params;
     const body = await readJsonBody(request);
-    return jsonOk(curateKnowledgeItem(knowledgeId, body));
+    return jsonOk(curateKnowledgeItem(knowledgeId, body, {
+      authenticatedIdentity: request.authenticatedIdentity || request.auth || null,
+    }));
   } catch (error) {
     return jsonError(error);
   }

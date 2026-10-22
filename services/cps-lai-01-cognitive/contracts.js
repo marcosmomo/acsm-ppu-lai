@@ -82,6 +82,10 @@ export function assertCognitiveEnvelope(envelope) {
   }
   if (envelope.outputTopic !== OUTPUT_TOPIC) throw new Error('Cognitive envelope has an unsupported output topic.');
   if (typeof envelope.reasoning.recommendation !== 'string') throw new Error('reasoning.recommendation must be text.');
+  if (typeof envelope.recommendation.recommendedAction !== 'string') throw new Error('recommendation.recommendedAction must be text.');
+  if (typeof envelope.recommendation.rationale !== 'string') throw new Error('recommendation.rationale must be text.');
+  if (!Array.isArray(envelope.recommendation.evidence)) throw new Error('recommendation.evidence must be an array.');
+  if (typeof envelope.recommendation.execution !== 'string') throw new Error('recommendation.execution must be text.');
   if ('governableAction' in envelope || 'governableAction' in envelope.recommendation) throw new Error('Lifecycle recommendations must not declare governableAction.');
   if (JSON.stringify(envelope).includes('cpslai1/cmd')) throw new Error('Cognitive envelope must not contain a physical command topic.');
   return envelope;

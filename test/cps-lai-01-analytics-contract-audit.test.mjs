@@ -6,11 +6,20 @@ import { fileURLToPath } from 'node:url';
 
 import { analyzeHistory } from '../services/cps-lai-01-cognitive/temporalCognitiveAnalysis.js';
 import { buildLevel1KnowledgePackage } from '../lib/ai/knowledgePackages.js';
+import {
+  selectLearningEvidence,
+  selectRecommendationPresentation,
+  formatStructuredEvidence,
+} from '../lib/analytics/cognitivePresentation.mjs';
+import { buildInterpretationSignature } from '../lib/ai/interpretationRequest.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const read = (...parts) => fs.readFileSync(path.join(root, ...parts), 'utf8');
 const dashboard = read('components', 'CPSDashboard.js');
+const cognitiveTrace = read('lib', 'hcm', 'cognitiveTrace.mjs');
 const context = read('context', 'CPSContext.js');
+const analyticsCollector = read('components', 'CPSAnalyticsFromContext.js');
+const hcmRepository = read('services', 'memory', 'cognitiveEpisodicMemoryService.js');
 
 const startedAt = Date.parse('2026-10-15T12:00:00.000Z');
 const oee = (index, value = 0.8) => ({
@@ -62,14 +71,75 @@ test('unavailable prediction remains unavailable instead of becoming zero percen
   assert.match(dashboard, /prediction\?\.historicalWindow \|\| analytics\?\.evidenceWindow/);
 });
 
-test('recommendation text remains distinct from an absent governable action', () => {
+test('recommendation text remains distinct from its structured advisory action', () => {
   const result = analyzeHistory({ oee: [oee(0), oee(1)] });
   assert.equal(typeof result.recommendation.text, 'string');
   assert.equal('governableAction' in result.recommendation, false);
-  assert.match(dashboard, /source\?\.text/);
-  assert.match(dashboard, /source\?\.recommendedAction/);
+  const presentation = selectRecommendationPresentation({ recommendation: result.recommendation });
+  assert.equal(presentation.text, result.recommendation.text);
+  assert.equal(presentation.action, result.recommendation.recommendedAction);
+  assert.equal(presentation.rationale, result.recommendation.rationale);
+  assert.notEqual(presentation.action, presentation.text);
   assert.match(dashboard, /label: 'Requires Governance'/);
   assert.match(dashboard, /label: 'Execution'/);
+});
+
+test('Learning evidence preserves its actual envelope origin and never borrows reasoning', () => {
+  const structured = { observations: ['performance trend is stable'], window: { sampleCount: 8 } };
+  assert.deepEqual(selectLearningEvidence({ evidence: structured }), {
+    origin: 'Cognitive envelope evidence',
+    value: structured,
+  });
+  assert.match(formatStructuredEvidence(structured), /observations\[0\]: performance trend is stable/);
+  assert.match(formatStructuredEvidence(structured), /window\.sampleCount: 8/);
+  assert.equal(selectLearningEvidence({ reasoning: { evidence: ['reasoning-only'] } }), null);
+  assert.match(dashboard, /'Not provided'/);
+});
+
+test('recommendation action and rationale require explicit recommendation contract fields', () => {
+  const consultative = selectRecommendationPresentation({
+    recommendation: { text: 'Continue monitoring.', requiresGovernance: true, execution: 'not_authorized' },
+    reasoning: { action: 'STOP', rationale: 'Reasoning-only explanation.' },
+  });
+  assert.equal(consultative.action, null);
+  assert.equal(consultative.rationale, null);
+  const explicit = selectRecommendationPresentation({
+    recommendation: { text: 'Review.', recommendedAction: { type: 'inspection' }, rationale: 'Explicit rationale.' },
+  });
+  assert.deepEqual(explicit.action, { type: 'inspection' });
+  assert.equal(explicit.rationale, 'Explicit rationale.');
+});
+
+test('generative signature ignores operational timestamps and small telemetry noise', () => {
+  const base = { level: 'level1', contextType: 'operational', language: 'en', outputType: 'summary' };
+  const first = buildInterpretationSignature({
+    ...base,
+    knowledgePackage: { oee: 0.6541, timestamp: '2026-10-20T10:00:00Z', evidence: { sourceTimestamps: ['a'] } },
+  });
+  const next = buildInterpretationSignature({
+    ...base,
+    knowledgePackage: { oee: 0.6544, timestamp: '2026-10-20T10:00:01Z', evidence: { sourceTimestamps: ['a', 'b'] } },
+  });
+  assert.equal(first, next);
+  assert.notEqual(first, buildInterpretationSignature({ ...base, knowledgePackage: { oee: 0.68 } }));
+});
+
+test('Level 1 HCM persistence signature ignores MQTT-only timestamp churn', () => {
+  const base = { level: 'level1', contextType: 'hcm-persistence', language: 'data', outputType: 'snapshot' };
+  const first = buildInterpretationSignature({
+    ...base,
+    knowledgePackage: { cpsId: 'cpslai1', knowledge: { oee: 0.6541, lastUpdate: 1 } },
+  });
+  const next = buildInterpretationSignature({
+    ...base,
+    knowledgePackage: { cpsId: 'cpslai1', knowledge: { oee: 0.6544, lastUpdate: 2 } },
+  });
+  assert.equal(first, next);
+  assert.doesNotMatch(analyticsCollector, /knowledge:\s*level1KnowledgePackage,\s*lastUpdate:/);
+});
+
+test('HCM list applies its requested limit before cloning persisted knowledge payloads', () => {
+  assert.match(hcmRepository, /applyLimit\(store\.knowledgeItems[\s\S]*filters\.limit\)\s*\.map\(clone\)/);
 });
 
 test('Level 1 package forwards actual cognitive prediction and pattern to generative interpretation', () => {
@@ -86,9 +156,9 @@ test('Level 1 package forwards actual cognitive prediction and pattern to genera
 });
 
 test('HCM trace never substitutes episode status or close timestamp for feedback/effectiveness', () => {
-  assert.match(dashboard, /eventType === 'feedback'/);
-  assert.match(dashboard, /episode\?\.effectiveness/);
-  assert.doesNotMatch(dashboard, /\['Feedback',[^\n]*episode\?\.status/);
-  assert.doesNotMatch(dashboard, /\['Effectiveness',[^\n]*closedAt/);
+  assert.match(cognitiveTrace, /eventType \|\| ''\)\.toLowerCase\(\) === 'feedback'/);
+  assert.match(cognitiveTrace, /episode\?\.effectiveness/);
+  assert.doesNotMatch(cognitiveTrace, /label: 'Feedback'[^\n]*episode\?\.status/);
+  assert.doesNotMatch(cognitiveTrace, /label: 'Effectiveness'[^\n]*closedAt/);
   assert.match(dashboard, /'Not available'/);
 });

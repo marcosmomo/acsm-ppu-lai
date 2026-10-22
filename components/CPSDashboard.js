@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
   BarChart3,
@@ -15,8 +15,16 @@ import {
 } from 'lucide-react';
 import AdaptiveTimeline from './AdaptiveTimeline';
 import HistoryRecordsButton from './HistoryRecordsButton';
+import HCMOperationalControls from './HCMOperationalControls';
+import DecisionSupportRecommendationsPanel from './DecisionSupportRecommendationsPanel';
 import styles from './CPSDashboard.module.css';
 import { sanitizeTextEncoding } from '../lib/text/sanitizeTextEncoding';
+import { buildCognitiveTrace, findCpsEpisode } from '../lib/hcm/cognitiveTrace.mjs';
+import {
+  selectLearningEvidence,
+  selectRecommendationPresentation,
+  formatStructuredEvidence,
+} from '../lib/analytics/cognitivePresentation.mjs';
 
 const DASH = '\u2014';
 const cx = (...classes) => classes.filter(Boolean).join(' ');
@@ -495,7 +503,7 @@ function CPSLearningPanel({ cpsId, analytics, adaptiveIntelligence }) {
     { label: 'Anomaly', paths: ['learning.anomaly', 'learning.anomalyScore', 'analytics.anomalyScore'] },
     { label: 'Trend', paths: ['learning.metrics.oee.trend', 'learning.trend', 'analytics.trend'] },
   ]);
-  const evidence = analytics?.evidence || learning?.evidence || learning?.basis || analytics?.timeSeriesFeatures?.quickSignals;
+  const learningEvidence = selectLearningEvidence(analytics);
   const evidenceRows = getEvidenceRows(analytics, learning);
 
   return (
@@ -510,7 +518,12 @@ function CPSLearningPanel({ cpsId, analytics, adaptiveIntelligence }) {
       ) : (
         <div className={styles.empty}>No learning data available yet.</div>
       )}
-      {evidenceRows.length ? <EvidenceGrid rows={evidenceRows} /> : <TextBlock label="Evidence" value={evidence} />}
+      {evidenceRows.length ? <EvidenceGrid rows={evidenceRows} /> : (
+        <TextBlock
+          label={learningEvidence ? `Evidence (${learningEvidence.origin})` : 'Evidence'}
+          value={formatStructuredEvidence(learningEvidence?.value)}
+        />
+      )}
       <div className={styles.timelineBox}>
         <AdaptiveTimeline
           title="Adaptive Timeline"
@@ -592,36 +605,14 @@ function CPSPredictionPanel({ analytics }) {
 }
 
 function CPSRecommendationPanel({ analytics }) {
-  const source = analytics?.recommendation && typeof analytics.recommendation === 'object'
-    ? analytics.recommendation
-    : {};
-  const recommendation =
-    (typeof analytics?.recommendation === 'string' ? analytics.recommendation : null) ||
-    source?.text ||
-    source?.recommendation ||
-    analytics?.reasoning?.recommendation ||
-    analytics?.learning?.recommendation;
-  const recommendedAction =
-    source?.recommendedAction ||
-    source?.action ||
-    analytics?.reasoning?.recommendedAction ||
-    analytics?.reasoning?.action ||
-    analytics?.learning?.recommendedAction ||
-    analytics?.learning?.action;
-  const rationale = source?.rationale || analytics?.reasoning?.rationale || analytics?.learning?.rationale;
-  const evidence = source?.evidence || analytics?.reasoning?.evidence;
-  const recommendationText = text(recommendation);
-  const actionText =
-    hasValue(recommendedAction) && compactTextValue(recommendedAction) !== recommendationText
-      ? compactTextValue(recommendedAction)
-      : DASH;
+  const recommendation = selectRecommendationPresentation(analytics);
   const rows = [
-    { label: 'Recommendation', value: recommendationText, wide: true },
-    { label: 'Recommended Action', value: actionText },
-    { label: 'Rationale', value: compactTextValue(rationale), wide: true },
-    { label: 'Requires Governance', value: hasValue(source?.requiresGovernance) ? String(source.requiresGovernance) : DASH },
-    { label: 'Execution', value: text(source?.execution) },
-    { label: 'Evidence References', value: compactTextValue(evidence), wide: true },
+    { label: 'Recommendation', value: text(recommendation.text), wide: true },
+    { label: 'Recommended Action', value: hasValue(recommendation.action) ? compactTextValue(recommendation.action) : 'Not provided' },
+    { label: 'Rationale', value: hasValue(recommendation.rationale) ? compactTextValue(recommendation.rationale) : 'Not provided', wide: true },
+    { label: 'Requires Governance', value: hasValue(recommendation.requiresGovernance) ? String(recommendation.requiresGovernance) : DASH },
+    { label: 'Execution', value: text(recommendation.execution) },
+    { label: 'Evidence References', value: compactTextValue(recommendation.evidence), wide: true },
   ];
 
   return (
@@ -636,91 +627,111 @@ function CPSRecommendationPanel({ analytics }) {
 }
 
 function CPSCognitiveTrace({ cpsId, className = '' }) {
-  const [state, setState] = useState({ loading: true, error: '', episode: null });
+  const [state, setState] = useState({ loading: true, error: '', episode: null, knowledgeItems: [] });
+  const [selectedEpisodeId, setSelectedEpisodeId] = useState('');
+  const [deferredReady, setDeferredReady] = useState(false);
+  const activeRequestRef = useRef(null);
 
-  const loadTrace = useCallback(async (signal) => {
-    setState((prev) => ({ ...prev, loading: true, error: '' }));
+  useEffect(() => {
+    const timer = window.setTimeout(() => setDeferredReady(true), 0);
+    return () => window.clearTimeout(timer);
+  }, []);
+
+  const loadTrace = useCallback(async () => {
+    activeRequestRef.current?.abort();
+    const controller = new AbortController();
+    activeRequestRef.current = controller;
+    setState((prev) => ({
+      ...prev,
+      loading: prev.knowledgeItems.length === 0 && !prev.episode,
+      error: '',
+    }));
     try {
-      const response = await fetch('/api/hcm/episodes', { cache: 'no-store', signal });
-      const json = await response.json().catch(() => null);
-      if (!response.ok) throw new Error(json?.error || 'Failed to load HCM episodes.');
-      const episodes = Array.isArray(json?.episodes) ? json.episodes : [];
-      const normalized = String(cpsId || '').toLowerCase();
-      const episodeSummary =
-        episodes.find((item) => {
-          const haystack = JSON.stringify(item || {}).toLowerCase();
-          return (
-            String(item?.targetCps || '').toLowerCase() === normalized ||
-            haystack.includes(`"${normalized}"`) ||
-            haystack.includes(normalized)
-          );
-        }) || null;
+      const query = new URLSearchParams({ cpsId, source: 'level1', limit: '1' });
+      const [episodeResponse, knowledgeResponse] = await Promise.all([
+        fetch('/api/hcm/episodes', { cache: 'no-store', signal: controller.signal }),
+        fetch(`/api/hcm/knowledge?${query.toString()}`, { cache: 'no-store', signal: controller.signal }),
+      ]);
+      const [episodeJson, knowledgeJson] = await Promise.all([
+        episodeResponse.json().catch(() => null),
+        knowledgeResponse.json().catch(() => null),
+      ]);
+      if (!episodeResponse.ok) throw new Error(episodeJson?.error || 'Failed to load HCM episodes.');
+      if (!knowledgeResponse.ok) throw new Error(knowledgeJson?.error || 'Failed to load Level 1 knowledge.');
+      const knowledgeItems = Array.isArray(knowledgeJson?.knowledgeItems) ? knowledgeJson.knowledgeItems : [];
+      const episodeSummary = selectedEpisodeId
+        ? episodeJson?.episodes?.find((item) => item.episodeId === selectedEpisodeId) || null
+        : findCpsEpisode(episodeJson?.episodes, cpsId);
       if (!episodeSummary?.episodeId) {
-        setState({ loading: false, error: '', episode: episodeSummary });
+        setState({ loading: false, error: '', episode: episodeSummary, knowledgeItems });
         return;
       }
 
       const detailResponse = await fetch(`/api/hcm/episode/${episodeSummary.episodeId}`, {
         cache: 'no-store',
-        signal,
+        signal: controller.signal,
       });
       const detailJson = await detailResponse.json().catch(() => null);
       const episode = detailResponse.ok ? detailJson?.episode || episodeSummary : episodeSummary;
-      setState({ loading: false, error: '', episode });
+      setState({ loading: false, error: '', episode, knowledgeItems });
     } catch (error) {
       if (error?.name === 'AbortError') return;
-      setState({ loading: false, error: error?.message || 'Failed to load HCM episodes.', episode: null });
+      setState((prev) => ({
+        ...prev,
+        loading: false,
+        error: error?.message || 'Failed to load HCM trace.',
+      }));
+    } finally {
+      if (activeRequestRef.current === controller) activeRequestRef.current = null;
     }
-  }, [cpsId]);
+  }, [cpsId, selectedEpisodeId]);
 
   useEffect(() => {
-    const controller = new AbortController();
-    loadTrace(controller.signal);
-    return () => controller.abort();
-  }, [loadTrace]);
+    if (!deferredReady) return undefined;
+    loadTrace();
+    const refresh = (event) => {
+      if (event?.detail?.cpsId && String(event.detail.cpsId).toLowerCase() !== String(cpsId).toLowerCase()) return;
+      loadTrace();
+    };
+    window.addEventListener('hcm:knowledge-persisted', refresh);
+    window.addEventListener('hcm:trace-updated', refresh);
+    const refreshTimer = window.setInterval(refresh, 15000);
+    return () => {
+      activeRequestRef.current?.abort();
+      window.removeEventListener('hcm:knowledge-persisted', refresh);
+      window.removeEventListener('hcm:trace-updated', refresh);
+      window.clearInterval(refreshTimer);
+    };
+  }, [cpsId, deferredReady, loadTrace]);
 
-  if (state.loading) {
-    return (
-      <Section icon={<Brain size={18} />} title="HCM / Cognitive Trace" className={className}>
-        <div className={styles.empty}>Loading HCM trace...</div>
-      </Section>
-    );
-  }
+  const notifyTraceUpdated = useCallback(() => {
+    window.dispatchEvent(new CustomEvent('hcm:trace-updated', { detail: { cpsId, episodeId: selectedEpisodeId } }));
+  }, [cpsId, selectedEpisodeId]);
 
-  const episode = state.episode;
-  const context = episode?.contextSnapshot || {};
-  const latestKnowledge = Array.isArray(episode?.knowledgeItems)
-    ? episode.knowledgeItems.at(-1)?.originalKnowledge || {}
-    : {};
-  const latestDecision = Array.isArray(episode?.decisions) ? episode.decisions.at(-1) : null;
-  const latestFeedback = Array.isArray(episode?.events)
-    ? episode.events.filter((event) => event?.eventType === 'feedback').at(-1)?.content
-    : null;
-  const latestEffectiveness = Array.isArray(episode?.effectiveness)
-    ? episode.effectiveness.at(-1)
-    : null;
-  const steps = [
-    ['Learning', latestKnowledge?.learning || context?.learning || context?.systemAnalytics?.learningPattern],
-    ['Reasoning', latestKnowledge?.reasoning || context?.reasoning || context?.systemReasoning],
-    ['Recommendation', latestKnowledge?.recommendation || context?.recommendation],
-    ['Decision', latestDecision],
-    ['Feedback', latestFeedback],
-    ['Effectiveness', latestEffectiveness],
-  ];
+  const steps = buildCognitiveTrace(state);
 
   return (
     <Section icon={<Brain size={18} />} title="HCM / Cognitive Trace" className={className}>
       {state.error ? <div className={styles.empty}>HCM trace unavailable: {state.error}</div> : null}
+      {state.loading ? <div className={styles.empty}>Loading HCM trace...</div> : null}
       <div className={styles.trace}>
-        {steps.map(([label, value], index) => (
+        {steps.map(({ label, value, origin }, index) => (
           <React.Fragment key={label}>
             <div className={cx(styles.traceStep, index < steps.length - 1 && styles.traceStepLinked)}>
               <span className={styles.fieldLabel}>{label}</span>
               <strong className={styles.fieldValue}>{hasValue(value) ? compactTextValue(value) : 'Not available'}</strong>
+              {origin ? <small className={styles.traceOrigin}>{origin}</small> : null}
             </div>
           </React.Fragment>
         ))}
       </div>
+      {deferredReady && String(cpsId || '').toLowerCase() === 'cpslai1' ? (
+        <HCMOperationalControls
+          cpsId={cpsId}
+          onEpisodeSelected={setSelectedEpisodeId}
+          onTraceUpdated={notifyTraceUpdated}
+        />
+      ) : null}
     </Section>
   );
 }
@@ -734,6 +745,10 @@ export default function CPSDashboard({
 }) {
   const canonicalOperationalState = getOperationalStateFromContext(cps, getCanonicalOperationalState);
   const hasCognitiveAnalytics = hasObject(analytics);
+  const cognitiveContextCurrent = hasCognitiveAnalytics &&
+    analytics?.stale !== true &&
+    analytics?.isStale !== true &&
+    !['stale', 'offline', 'unavailable'].includes(String(analytics?.sourceStatus || '').toLowerCase());
 
   return (
     <div className={styles.dashboard}>
@@ -752,13 +767,19 @@ export default function CPSDashboard({
             <CPSLearningPanel cpsId={cpsId} analytics={analytics} adaptiveIntelligence={adaptiveIntelligence} />
             <CPSReasoningPanel analytics={analytics} />
             <CPSPredictionPanel analytics={analytics} />
-            <CPSRecommendationPanel analytics={analytics} />
+            {String(cpsId || '').toLowerCase() !== 'cpslai1' ? <CPSRecommendationPanel analytics={analytics} /> : null}
           </>
         ) : (
           <Section icon={<Brain size={18} />} title="Local Adaptive Intelligence">
             <div className={styles.empty}>Awaiting MQTT analytics telemetry for this CPS.</div>
           </Section>
         )}
+        <DecisionSupportRecommendationsPanel
+          cpsId={cpsId}
+          analytics={analytics}
+          operationalState={canonicalOperationalState}
+          currentContextAvailable={cognitiveContextCurrent}
+        />
         <CPSCognitiveTrace cpsId={cpsId} className={styles.sectionFull} />
       </div>
     </div>

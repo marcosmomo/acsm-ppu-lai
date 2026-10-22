@@ -26,6 +26,7 @@ import {
   formatSyntheticPercent,
 } from '../lib/acsm/cpsLai3SyntheticIndicators.mjs';
 import GovernanceApproval from './GovernanceApproval';
+import HCMOperationalControls from './HCMOperationalControls';
 
 // ===== Status helpers (EN) =====
 const normalizeStatus = (status) => String(status || '').toLowerCase();
@@ -938,8 +939,8 @@ const PlayFase = () => {
               const oeeTitle = usesSyntheticIndicators
                 ? syntheticOeeHeld ? 'Último OEE — cálculo pausado' : 'Experimental OEE'
                 : 'Local OEE';
-              const isCpsLai1 =
-                normalizeCpsId(cps?.id || cps?.cpsId || cps?.topic) === 'cpslai1';
+              const isCpsLai1 = [cps?.id, cps?.cpsId, cps?.topic, cps?.baseTopic]
+                .some((candidate) => normalizeCpsId(candidate) === 'cpslai1');
               const production = isCpsLai1
                 ? cps?.production || operationalAnalytics?.production || null
                 : null;
@@ -976,6 +977,15 @@ const PlayFase = () => {
                       >
                         Datasheet PDF
                       </a>
+
+                      {isCpsLai1 ? (
+                        <HCMOperationalControls
+                          cpsId="cpslai1"
+                          buttonLabel="HCM / Human Decision"
+                          buttonClassName="desc-btn"
+                          modal
+                        />
+                      ) : null}
 
                       {isRunning && (
                         <>

@@ -7,6 +7,7 @@ import {
   normalizeOeePayload,
   parseMqttPayload,
 } from './contracts.js';
+import { completeRecommendation } from './recommendation.js';
 
 const clamp = (value, min = 0, max = 1) => Math.max(min, Math.min(max, value));
 const round = (value, digits = 6) => Number(Number(value).toFixed(digits));
@@ -168,31 +169,42 @@ function buildReasoning({ history, learning, prediction, status, data, intervent
   };
 }
 
-function buildRecommendation(reasoning, prediction) {
+function buildRecommendation({ reasoning, prediction, learning, status, data, history }) {
+  let base;
   if (reasoning.state !== 'available') {
-    return { state: 'not_generated', category: 'continue_observation', text: 'Continue collecting physical operational evidence.', requiresGovernance: false };
-  }
-  if (reasoning.riskLevel === 'high') {
-    return {
+    base = { state: 'not_generated', category: 'continue_observation', text: 'Continue collecting physical operational evidence.', requiresGovernance: false };
+  } else if (reasoning.riskLevel === 'high') {
+    base = {
       state: 'generated', category: 'evaluate_maintenance_or_unplug',
       text: 'Investigate the dominant loss and evaluate maintenance; assess Unplug only if participation safety or reliability cannot be sustained.',
       lifecycleEvaluations: ['maintenance', 'unplug'], requiresGovernance: true, execution: 'not_authorized',
       evidence: reasoning.evidence,
     };
-  }
-  if (reasoning.riskLevel === 'medium') {
-    return {
+  } else if (reasoning.riskLevel === 'medium') {
+    base = {
       state: 'generated', category: 'investigate_and_evaluate_maintenance',
       text: 'Continue controlled operation while investigating the dominant loss and evaluating maintenance or a later Return.',
       lifecycleEvaluations: ['maintenance', 'return'], requiresGovernance: true, execution: 'not_authorized',
       evidence: reasoning.evidence,
     };
+  } else {
+    base = {
+      state: 'generated', category: 'continue_operation', text: 'Maintain controlled operation and continue monitoring the evidence window.',
+      lifecycleEvaluations: ['continue'], requiresGovernance: false, execution: 'not_applicable', evidence: reasoning.evidence,
+      predictedOee: prediction.expected?.oee ?? null,
+    };
   }
-  return {
-    state: 'generated', category: 'continue_operation', text: 'Maintain controlled operation and continue monitoring the evidence window.',
-    lifecycleEvaluations: ['continue'], requiresGovernance: false, execution: 'not_applicable', evidence: reasoning.evidence,
-    predictedOee: prediction.expected?.oee ?? null,
-  };
+  const latest = history.at(-1);
+  return completeRecommendation({
+    base,
+    reasoning,
+    learning,
+    prediction,
+    operationalState: status?.operationalState,
+    alarm: data?.AlarmSignal === true || data?.evidence?.AlarmSignal?.value === true,
+    cycleTimeMs: latest?.cycleTimeMs,
+    currentMetrics: latest?.metrics,
+  });
 }
 
 class LegacyCognitiveAnalysis {
@@ -232,7 +244,7 @@ class LegacyCognitiveAnalysis {
       history: this.oeeHistory, learning, prediction, status: this.status, data: this.data,
       interventions: this.interventions, ppu: evolution,
     });
-    const recommendation = buildRecommendation(reasoning, prediction);
+    const recommendation = buildRecommendation({ reasoning, prediction, learning, status: this.status, data: this.data, history: this.oeeHistory });
     const first = this.oeeHistory[0];
     const last = this.oeeHistory.at(-1);
     return assertCognitiveEnvelope({

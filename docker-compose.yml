@@ -93,7 +93,7 @@ services:
     container_name: acsm-cps-lai-01-cognitive
     restart: unless-stopped
     environment:
-      CPSLAI1_COGNITIVE_ENABLED: "true"
+      CPSLAI1_COGNITIVE_ENABLED: "${CPSLAI1_COGNITIVE_ENABLED:-false}"
       MQTT_URL: mqtt://acsm-mosquitto:1883
       MQTT_CLIENT_ID: cpslai1-cognitive
       COGNITIVE_MINIMUM_SAMPLES: "5"

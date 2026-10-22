@@ -16,6 +16,19 @@ import {
   summarizeCognitiveMemory,
 } from '../services/memory/hierarchicalCognitiveMemoryService';
 import { sanitizeTextEncoding } from '../lib/text/sanitizeTextEncoding';
+import { buildLevel1PersistenceSignature } from '../lib/hcm/level1Persistence.mjs';
+import {
+  buildLevel1CategoricalSignature,
+  evaluateLevel1Persistence,
+  LEVEL1_MIN_PERSISTENCE_INTERVAL_MS,
+} from '../lib/hcm/level1PersistencePolicy.mjs';
+import {
+  normalizeCpsLai1Health,
+  normalizeCpsLai1Prediction,
+} from '../lib/hcm/cpsLai1EpisodeContext.mjs';
+import { buildCpsLai1CognitiveProvenance } from '../lib/hcm/cognitiveProvenance.mjs';
+
+const LEVEL1_CHECKPOINT_PREFIX = 'hcm_level1_persistence_checkpoint_';
 
 const hasObjectContent = (value) =>
   value && typeof value === 'object' && !Array.isArray(value) && Object.keys(value).length > 0;
@@ -31,8 +44,6 @@ const hasMinimumLevel1Evidence = (analytics = {}, knowledgePackage = {}) =>
   hasObjectContent(analytics.prediction) ||
   analytics.recommendation !== undefined;
 
-const buildStableSignature = (value) => JSON.stringify(value);
-
 export default function CPSAnalyticsFromContext({
   cpsId = getActiveAcsmConfig().defaultCpsId,
   title = 'OEE & Learning',
@@ -47,7 +58,13 @@ export default function CPSAnalyticsFromContext({
     getCanonicalOperationalState,
   } = useCPSContext();
   const lastLevel1SnapshotSignatureRef = useRef('');
+  const lastLevel1CategoricalSignatureRef = useRef('');
+  const lastLevel1PersistedAtRef = useRef(0);
+  const lastLevel1AttemptAtRef = useRef(0);
   const pendingLevel1SnapshotSignatureRef = useRef('');
+  const deferredLevel1PersistenceTimerRef = useRef(null);
+  const checkpointCpsIdRef = useRef('');
+  const level1PersistenceInputRef = useRef(null);
   const [level1MemorySamples, setLevel1MemorySamples] = useState(0);
   const [hcmPersistence, setHcmPersistence] = useState({ status: 'idle', repositoryId: '' });
   const fallbackConfig = getActiveAcsmConfig();
@@ -107,20 +124,46 @@ export default function CPSAnalyticsFromContext({
   const level1CognitiveSignature = useMemo(
     () =>
       hasMinimumLevel1Evidence(analytics, level1KnowledgePackage)
-        ? buildStableSignature({
+        ? buildLevel1PersistenceSignature({
             cpsId: effectiveCpsId,
             knowledge: level1KnowledgePackage,
-            lastUpdate: analytics?.lastUpdate || analytics?.oee?.ts || null,
           })
         : '',
     [analytics, effectiveCpsId, level1KnowledgePackage]
   );
+  const level1CategoricalSignature = useMemo(
+    () => buildLevel1CategoricalSignature({ analytics, knowledge: level1KnowledgePackage }),
+    [analytics, level1KnowledgePackage]
+  );
+
+  if (typeof window !== 'undefined' && checkpointCpsIdRef.current !== effectiveCpsId) {
+    checkpointCpsIdRef.current = effectiveCpsId;
+    try {
+      const checkpoint = JSON.parse(
+        window.localStorage.getItem(`${LEVEL1_CHECKPOINT_PREFIX}${effectiveCpsId}`) || '{}'
+      );
+      lastLevel1SnapshotSignatureRef.current = String(checkpoint.semanticSignature || '');
+      lastLevel1CategoricalSignatureRef.current = String(checkpoint.categoricalSignature || '');
+      lastLevel1PersistedAtRef.current = Number(checkpoint.persistedAt) || 0;
+    } catch {
+      lastLevel1SnapshotSignatureRef.current = '';
+      lastLevel1CategoricalSignatureRef.current = '';
+      lastLevel1PersistedAtRef.current = 0;
+    }
+  }
+  level1PersistenceInputRef.current = {
+    activeConfigId: activeConfig?.id || 'acsm',
+    analytics,
+    effectiveCpsId,
+    level1KnowledgePackage,
+    cps,
+  };
 
   useEffect(() => {
     if (!level1CognitiveSignature) return;
-    if (lastLevel1SnapshotSignatureRef.current === level1CognitiveSignature) return;
-    if (pendingLevel1SnapshotSignatureRef.current === level1CognitiveSignature) return;
-    pendingLevel1SnapshotSignatureRef.current = level1CognitiveSignature;
+    const persistenceInput = level1PersistenceInputRef.current;
+    if (!persistenceInput) return;
+    const { analytics, effectiveCpsId, level1KnowledgePackage, cps } = persistenceInput;
     const oee = analytics?.oee || {};
     const learning = analytics?.learning || {};
     const reasoning = analytics?.reasoning || {};
@@ -135,13 +178,28 @@ export default function CPSAnalyticsFromContext({
       level1KnowledgePackage.confidence ?? learning?.confidence ?? analytics?.confidence ?? null;
     const riskLevel =
       level1KnowledgePackage.riskLevel ?? analytics?.riskLevel ?? learning?.riskLevel ?? null;
+    const health = effectiveCpsId === 'cpslai1' ? normalizeCpsLai1Health(cps?.health) : null;
+    const prediction = effectiveCpsId === 'cpslai1'
+      ? normalizeCpsLai1Prediction(analytics?.prediction)
+      : null;
+    const provenance = effectiveCpsId === 'cpslai1'
+      ? buildCpsLai1CognitiveProvenance(analytics)
+      : null;
 
-    const snapshot = createCognitiveSnapshot({
+    const persistSnapshot = async (attempt = 1) => {
+      if (attempt === 1) {
+        if (pendingLevel1SnapshotSignatureRef.current === level1CognitiveSignature) return;
+        pendingLevel1SnapshotSignatureRef.current = level1CognitiveSignature;
+        lastLevel1AttemptAtRef.current = Date.now();
+      }
+
+      const snapshot = createCognitiveSnapshot({
       level: 'level1',
       source,
-      target: activeConfig?.id || 'acsm',
+      target: persistenceInput.activeConfigId,
       observed: {
         telemetry: analytics?.telemetry || analytics?.rawTelemetry || {},
+        ...(health ? { health } : {}),
         rawMetrics: {
           oee,
           statistics: analytics?.statistics || {},
@@ -168,9 +226,14 @@ export default function CPSAnalyticsFromContext({
         recommendation: level1KnowledgePackage.recommendation || reasoning?.recommendation,
       },
       prediction: {
-        forecastOEE: level1KnowledgePackage.forecastOEE,
-        expectedState: analytics?.expectedState || analytics?.predictedState,
-        risk: riskLevel,
+        ...(prediction || {}),
+        ...(level1KnowledgePackage.forecastOEE !== undefined
+          ? { forecastOEE: level1KnowledgePackage.forecastOEE }
+          : {}),
+        ...(analytics?.expectedState || analytics?.predictedState
+          ? { expectedState: analytics?.expectedState || analytics?.predictedState }
+          : {}),
+        ...(riskLevel ? { risk: riskLevel } : {}),
       },
       decision: {},
       feedback: {},
@@ -182,16 +245,14 @@ export default function CPSAnalyticsFromContext({
         confidence,
         riskLevel,
         window: analytics?.window || analytics?.statistics?.window || {},
+        ...(provenance ? { provenance } : {}),
       },
-    });
+      });
 
-    const memory = appendCognitiveSnapshot('level1', source, snapshot);
-    setLevel1MemorySamples(memory.length);
-    setHcmPersistence((current) => ({ ...current, status: 'saving', error: '' }));
+      const memory = appendCognitiveSnapshot('level1', source, snapshot);
+      setLevel1MemorySamples(memory.length);
+      setHcmPersistence((current) => ({ ...current, status: 'saving', error: '' }));
 
-    let cancelled = false;
-    let retryTimer;
-    const persistSnapshot = async (attempt = 1) => {
       try {
         const response = await fetch('/api/hcm/knowledge', {
           method: 'POST',
@@ -206,13 +267,31 @@ export default function CPSAnalyticsFromContext({
         const data = await response.json().catch(() => null);
         if (response.ok && data?.persisted && data?.knowledgeItem?.knowledgeId) {
           lastLevel1SnapshotSignatureRef.current = level1CognitiveSignature;
+          lastLevel1CategoricalSignatureRef.current = level1CategoricalSignature;
+          lastLevel1PersistedAtRef.current = Date.now();
           pendingLevel1SnapshotSignatureRef.current = '';
-          if (cancelled) return;
+          try {
+            window.localStorage.setItem(
+              `${LEVEL1_CHECKPOINT_PREFIX}${source}`,
+              JSON.stringify({
+                semanticSignature: level1CognitiveSignature,
+                categoricalSignature: level1CategoricalSignature,
+                persistedAt: lastLevel1PersistedAtRef.current,
+              })
+            );
+          } catch {
+            // The server-side HCM remains authoritative when browser storage is unavailable.
+          }
           setHcmPersistence({
             status: 'persisted',
             repositoryId: data?.repository?.repositoryId || '',
             error: '',
           });
+          window.dispatchEvent(
+            new CustomEvent('hcm:knowledge-persisted', {
+              detail: { cpsId: source, knowledgeId: data.knowledgeItem.knowledgeId },
+            })
+          );
           return;
         }
         throw new Error(
@@ -221,10 +300,9 @@ export default function CPSAnalyticsFromContext({
             : `HTTP ${response.status}: ${data?.error || 'Level 1 persistence failed.'}`
         );
       } catch (error) {
-        if (cancelled) return;
         if (attempt < 3) {
           setHcmPersistence((current) => ({ ...current, status: 'retrying', error: '' }));
-          retryTimer = window.setTimeout(() => persistSnapshot(attempt + 1), attempt * 1000);
+          window.setTimeout(() => persistSnapshot(attempt + 1), attempt * 1000);
           return;
         }
         pendingLevel1SnapshotSignatureRef.current = '';
@@ -233,20 +311,44 @@ export default function CPSAnalyticsFromContext({
       }
     };
 
-    void persistSnapshot();
+    const isCpsLai1 = effectiveCpsId === 'cpslai1';
+    const gate = isCpsLai1
+      ? evaluateLevel1Persistence({
+          semanticSignature: level1CognitiveSignature,
+          categoricalSignature: level1CategoricalSignature,
+          lastSemanticSignature: lastLevel1SnapshotSignatureRef.current,
+          lastCategoricalSignature: lastLevel1CategoricalSignatureRef.current,
+          lastPersistedAt: Math.max(
+            lastLevel1PersistedAtRef.current,
+            lastLevel1AttemptAtRef.current
+          ),
+          minimumIntervalMs: LEVEL1_MIN_PERSISTENCE_INTERVAL_MS,
+        })
+      : { persist: true, reason: 'non_cpslai1', delayMs: 0 };
+
+    if (deferredLevel1PersistenceTimerRef.current) {
+      window.clearTimeout(deferredLevel1PersistenceTimerRef.current);
+      deferredLevel1PersistenceTimerRef.current = null;
+    }
+    if (gate.persist) {
+      void persistSnapshot();
+    } else if (Number.isFinite(gate.delayMs)) {
+      deferredLevel1PersistenceTimerRef.current = window.setTimeout(() => {
+        deferredLevel1PersistenceTimerRef.current = null;
+        void persistSnapshot();
+      }, gate.delayMs);
+    }
+
     return () => {
-      cancelled = true;
-      if (retryTimer) window.clearTimeout(retryTimer);
-      if (pendingLevel1SnapshotSignatureRef.current === level1CognitiveSignature) {
-        pendingLevel1SnapshotSignatureRef.current = '';
+      if (deferredLevel1PersistenceTimerRef.current) {
+        window.clearTimeout(deferredLevel1PersistenceTimerRef.current);
+        deferredLevel1PersistenceTimerRef.current = null;
       }
     };
   }, [
-    activeConfig?.id,
-    analytics,
     effectiveCpsId,
+    level1CategoricalSignature,
     level1CognitiveSignature,
-    level1KnowledgePackage,
   ]);
 
   useEffect(() => {

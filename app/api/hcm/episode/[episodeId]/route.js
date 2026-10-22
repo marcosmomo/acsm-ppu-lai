@@ -1,5 +1,5 @@
-import { getEpisode } from '../../../../../services/memory/cognitiveEpisodicMemoryService';
-import { jsonError, jsonOk } from '../../_response';
+import { getEpisode } from '../../../../../services/memory/cognitiveEpisodicMemoryService.js';
+import { jsonError, jsonOk } from '../../_response.js';
 
 export async function GET(_request, { params }) {
   try {

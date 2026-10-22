@@ -1,8 +1,8 @@
 import {
   listEffectiveness,
   registerEffectiveness,
-} from '../../../../services/memory/cognitiveEpisodicMemoryService';
-import { jsonError, jsonOk, readJsonBody } from '../_response';
+} from '../../../../services/memory/cognitiveEpisodicMemoryService.js';
+import { jsonError, jsonOk, readJsonBody } from '../_response.js';
 
 export async function GET(request) {
   try {
@@ -25,7 +25,7 @@ export async function POST(request) {
       result: result.effectiveness?.result,
       globalOEEGain: result.effectiveness?.globalOEEGain,
     });
-    return jsonOk(result, 201);
+    return jsonOk(result, result.reused ? 200 : 201);
   } catch (error) {
     console.error('[HCM EFFECTIVENESS] error', {
       status: error.status || 500,

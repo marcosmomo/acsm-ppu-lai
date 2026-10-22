@@ -1,0 +1,331 @@
+.shell {
+  --hcm-ink: #132033;
+  --hcm-muted: #64748b;
+  --hcm-line: #d7e0ea;
+  border: 1px solid var(--hcm-line);
+  border-radius: 18px;
+  padding: clamp(14px, 2vw, 22px);
+  background: linear-gradient(145deg, #f8fafc 0%, #eef3f8 100%);
+  display: grid;
+  gap: 16px;
+  box-shadow: 0 18px 44px rgba(15, 23, 42, 0.07);
+}
+
+.industrialCard {
+  border: 1px solid var(--hcm-line);
+  border-top: 3px solid #3b82f6;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.96);
+  padding: 15px;
+  box-shadow: 0 8px 20px rgba(15, 23, 42, 0.045);
+}
+
+.episodeSelector {
+  padding-block: 12px;
+}
+
+.episodeSelectorGrid {
+  margin-top: 10px;
+  display: grid;
+  grid-template-columns: minmax(150px, 0.55fr) minmax(260px, 1.45fr);
+  gap: 10px;
+}
+
+.episodeSelectField {
+  min-width: 0;
+  display: grid;
+  gap: 5px;
+}
+
+.episodeSelectField > span {
+  color: var(--hcm-muted);
+  font-size: 10px;
+  font-weight: 900;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.episodeSelectField select {
+  width: 100%;
+  min-width: 0;
+  border: 1px solid #cbd5e1;
+  border-radius: 9px;
+  background: #f8fafc;
+  color: var(--hcm-ink);
+  padding: 8px 10px;
+  font-size: 12px;
+  font-weight: 750;
+  text-overflow: clip;
+}
+
+.episodeSelectField select:focus-visible {
+  border-color: #3b82f6;
+  outline: 2px solid #bfdbfe;
+  outline-offset: 1px;
+}
+
+.episodeWindowNote {
+  margin-top: 7px;
+  color: var(--hcm-muted);
+  font-size: 10px;
+}
+
+.episodeEmpty {
+  border: 1px dashed #cbd5e1;
+  border-radius: 10px;
+  background: #f8fafc;
+  padding: 14px;
+  color: var(--hcm-muted);
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.knowledgeGrid {
+  margin-top: 12px;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.knowledgeCard {
+  min-width: 0;
+  border: 1px solid var(--hcm-line);
+  border-left: 4px solid #2563eb;
+  border-radius: 12px;
+  background: #fff;
+  padding: 13px;
+  display: grid;
+  gap: 10px;
+  align-content: start;
+}
+
+.knowledgeIdentity {
+  display: grid;
+  grid-template-columns: minmax(0, 1.8fr) minmax(72px, 0.65fr) minmax(84px, 0.75fr);
+  gap: 8px;
+}
+
+.identityField {
+  min-width: 0;
+  border: 1px solid #e2e8f0;
+  border-radius: 9px;
+  background: #f8fafc;
+  padding: 9px 10px;
+}
+
+.identityLabel {
+  color: var(--hcm-muted);
+  font-size: 10px;
+  font-weight: 900;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.identityValue {
+  margin-top: 4px;
+  color: var(--hcm-ink);
+  font-size: 13px;
+  font-weight: 800;
+  line-height: 1.25;
+}
+
+.identityEllipsis {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.identityNoWrap {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.knowledgePreviewGrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.knowledgePreview {
+  min-width: 0;
+  border: 1px solid #e2e8f0;
+  border-radius: 9px;
+  background: #f8fafc;
+  padding: 10px;
+}
+
+.previewLabel {
+  color: var(--hcm-muted);
+  font-size: 10px;
+  font-weight: 900;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.previewSummary {
+  margin-top: 5px;
+  color: var(--hcm-ink);
+  font-size: 13px;
+  font-weight: 750;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.jsonDisclosure,
+.traceDisclosure {
+  margin-top: 8px;
+}
+
+.jsonDisclosure > summary,
+.traceDisclosure > summary {
+  width: fit-content;
+  list-style: none;
+  cursor: pointer;
+  color: #1d4ed8;
+  border: 1px solid #bfdbfe;
+  border-radius: 7px;
+  background: #eff6ff;
+  padding: 5px 8px;
+  font-size: 11px;
+  font-weight: 900;
+}
+
+.jsonDisclosure > summary::-webkit-details-marker,
+.traceDisclosure > summary::-webkit-details-marker {
+  display: none;
+}
+
+.jsonDisclosure pre,
+.traceDisclosure pre {
+  margin: 8px 0 0;
+  padding: 10px;
+  border-radius: 8px;
+  background: #0f172a;
+  color: #dbeafe;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  overflow-x: auto;
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.traceDisclosure pre {
+  max-height: 260px;
+  overflow-y: auto;
+  overflow-x: hidden;
+  word-break: break-word;
+}
+
+.originTag {
+  float: right;
+  margin-left: 8px;
+  color: #475569;
+  font-size: 9px;
+  letter-spacing: 0.04em;
+}
+
+.contextLegend {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--hcm-muted);
+  font-size: 11px;
+  font-weight: 800;
+}
+
+.historicalDot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #64748b;
+}
+
+.timelineCard {
+  padding: 12px;
+  border: 1px solid var(--hcm-line);
+  border-left: 4px solid #94a3b8;
+  border-radius: 10px;
+  background: #fff;
+}
+
+.recorded { border-left-color: #16a34a; }
+.pending { border-left-color: #d97706; background: #fffbeb; }
+.notAvailable { border-left-color: #94a3b8; background: #f8fafc; }
+.recorded .timelineStatus { color: #15803d; }
+.pending .timelineStatus { color: #b45309; }
+.notAvailable .timelineStatus { color: #64748b; }
+
+.timelineStatus {
+  font-size: 10px;
+  font-weight: 950;
+  letter-spacing: 0.06em;
+}
+
+.traceSummary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  margin: 8px 0 0;
+}
+
+.traceSummaryItem {
+  min-width: 0;
+  display: flex;
+  align-items: baseline;
+  gap: 5px;
+  color: #475569;
+  font-size: 12px;
+  line-height: 1.35;
+}
+
+.traceSummaryItem dt {
+  color: var(--hcm-muted);
+  font-size: 10px;
+  font-weight: 900;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.traceSummaryItem dd {
+  margin: 0;
+  color: var(--hcm-ink);
+  font-weight: 750;
+  overflow-wrap: anywhere;
+}
+
+.traceEmpty {
+  margin-top: 6px;
+  color: var(--hcm-muted);
+  font-size: 12px;
+  line-height: 1.35;
+}
+
+.traceOrigin {
+  margin-top: 8px;
+  color: var(--hcm-muted);
+  font-size: 11px;
+  font-weight: 700;
+}
+
+@media (max-width: 760px) {
+  .episodeSelectorGrid {
+    grid-template-columns: 1fr;
+  }
+
+  .knowledgeGrid {
+    grid-template-columns: 1fr;
+  }
+
+  .knowledgeIdentity,
+  .knowledgePreviewGrid {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (min-width: 761px) and (max-width: 1280px) {
+  .knowledgeGrid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
