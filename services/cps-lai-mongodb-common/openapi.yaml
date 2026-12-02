@@ -1,0 +1,112 @@
+openapi: 3.1.0
+info:
+  title: CPS-LAI MongoDB Query API
+  version: "1.0"
+  description: Uniform local, read-only contract implemented independently by each CPS.
+servers:
+  - url: /
+    description: Local service binding configured per CPS
+security:
+  - bearerAuth: []
+paths:
+  /api/v1/operational:
+    get:
+      summary: Query operational records
+      parameters:
+        - $ref: '#/components/parameters/Id'
+        - $ref: '#/components/parameters/From'
+        - $ref: '#/components/parameters/To'
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/Order'
+        - { name: recordType, in: query, schema: { type: string } }
+        - { name: topic, in: query, schema: { type: string } }
+      responses: { '200': { $ref: '#/components/responses/Success' }, '400': { $ref: '#/components/responses/BadRequest' }, '401': { $ref: '#/components/responses/Unauthorized' } }
+  /api/v1/cognitive:
+    get:
+      summary: Query cognitive knowledge
+      parameters:
+        - $ref: '#/components/parameters/Id'
+        - $ref: '#/components/parameters/From'
+        - $ref: '#/components/parameters/To'
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/Order'
+        - { name: modelVersion, in: query, schema: { type: string } }
+        - { name: episodeId, in: query, schema: { type: string } }
+        - { name: correlationId, in: query, schema: { type: string } }
+      responses: { '200': { $ref: '#/components/responses/Success' }, '400': { $ref: '#/components/responses/BadRequest' }, '401': { $ref: '#/components/responses/Unauthorized' } }
+  /api/v1/ppu/events:
+    get:
+      summary: Query historical PPU events; this endpoint never executes PPU operations
+      parameters:
+        - $ref: '#/components/parameters/Id'
+        - $ref: '#/components/parameters/From'
+        - $ref: '#/components/parameters/To'
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/Order'
+        - { name: operation, in: query, schema: { type: string } }
+        - { name: result, in: query, schema: { type: string } }
+        - { name: correlationId, in: query, schema: { type: string } }
+        - { name: commandId, in: query, schema: { type: string } }
+      responses: { '200': { $ref: '#/components/responses/Success' }, '400': { $ref: '#/components/responses/BadRequest' }, '401': { $ref: '#/components/responses/Unauthorized' } }
+  /api/v1/hcm/episodes:
+    get:
+      summary: Query protected HCM episode metadata
+      parameters:
+        - $ref: '#/components/parameters/Id'
+        - $ref: '#/components/parameters/From'
+        - $ref: '#/components/parameters/To'
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/Order'
+        - { name: status, in: query, schema: { type: string } }
+        - { name: trigger, in: query, schema: { type: string } }
+      responses: { '200': { $ref: '#/components/responses/Success' }, '400': { $ref: '#/components/responses/BadRequest' }, '401': { $ref: '#/components/responses/Unauthorized' } }
+  /api/v1/hcm/knowledge:
+    get:
+      summary: Query protected HCM knowledge metadata
+      parameters:
+        - $ref: '#/components/parameters/Id'
+        - $ref: '#/components/parameters/From'
+        - $ref: '#/components/parameters/To'
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/Order'
+        - { name: source, in: query, schema: { type: string } }
+        - { name: episodeId, in: query, schema: { type: string } }
+      responses: { '200': { $ref: '#/components/responses/Success' }, '400': { $ref: '#/components/responses/BadRequest' }, '401': { $ref: '#/components/responses/Unauthorized' } }
+  /openapi.json:
+    get:
+      security: []
+      summary: Machine-readable OpenAPI contract specialized for the serving CPS
+      responses: { '200': { description: OpenAPI 3.1 document } }
+components:
+  securitySchemes:
+    bearerAuth: { type: http, scheme: bearer }
+  parameters:
+    Id: { name: id, in: query, description: Exact resource identifier, schema: { type: string } }
+    From: { name: from, in: query, description: Inclusive ISO-8601 lower bound, schema: { type: string, format: date-time } }
+    To: { name: to, in: query, description: Inclusive ISO-8601 upper bound, schema: { type: string, format: date-time } }
+    Limit: { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 50 } }
+    Cursor: { name: cursor, in: query, description: Opaque cursor returned by the previous page, schema: { type: string } }
+    Order: { name: order, in: query, schema: { type: string, enum: [asc, desc], default: desc } }
+  responses:
+    Success:
+      description: Paginated read-only response
+      content: { application/json: { schema: { $ref: '#/components/schemas/QueryResponse' } } }
+    BadRequest: { description: Invalid query parameter }
+    Unauthorized: { description: Missing or invalid bearer token }
+  schemas:
+    QueryResponse:
+      type: object
+      required: [apiVersion, cps, resource, data, page, generatedAt, provenance]
+      properties:
+        apiVersion: { type: string, const: "1.0" }
+        cps: { type: object, required: [id], properties: { id: { type: string, enum: [cpslai1, cpslai2, cpslai3] } } }
+        resource: { type: object }
+        data: { type: array, items: { type: object } }
+        page: { type: object }
+        generatedAt: { type: string, format: date-time }
+        provenance: { type: object }

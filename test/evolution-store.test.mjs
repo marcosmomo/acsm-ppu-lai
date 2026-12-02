@@ -28,6 +28,7 @@ const capture = (cpsId, plugEventId, snapshot, seconds, overrides = {}) => ({
   cpsId,
   plugEventId,
   plugCycleId: `${cpsId}-cycle-${plugEventId}`,
+  profileId: `${cpsId}-profile-${plugEventId}`,
   snapshot,
   capturedAt: instant(seconds),
   provenance: { source: 'CONTROLLED_TEST_FIXTURE', aasFile: `${cpsId}.json` },
@@ -145,11 +146,53 @@ test('identical stable identity is idempotent and a different payload raises an 
   );
 }));
 
+test('cycle and profile identities are persisted everywhere and conflicting profiles cannot reuse a cycle', async () => temporary(async (filePath) => {
+  const store = new EvolutionStore({ filePath });
+  const input = capture('cpslai1', 'plug-correlated', buildFunctionalSnapshot(loadAas(1)), 1, {
+    plugCycleId: 'cycle-correlated', profileId: 'profile-correlated',
+  });
+  const first = await store.recordCapture(input);
+  const retry = await store.recordCapture(clone(input));
+  assert.equal(retry.duplicate, true);
+  assert.equal(first.snapshot.profileId, 'profile-correlated');
+  assert.equal(first.comparison.profileId, 'profile-correlated');
+  assert.equal(first.processing.profileId, 'profile-correlated');
+  const document = await store.inspect();
+  assert.equal(Object.values(document.identityIndex)[0].profileId, 'profile-correlated');
+  assert.equal(document.acceptedBaselines.cpslai1.profileId, 'profile-correlated');
+  assert.equal(document.acceptedBaselines.cpslai1.plugCycleId, 'cycle-correlated');
+  await assert.rejects(store.recordCapture({ ...input, profileId: 'wrong-profile' }), {
+    code: 'EVOLUTION_IDENTITY_CONFLICT',
+  });
+  assert.equal(Object.keys((await store.inspect()).snapshots).length, 1);
+}));
+
+test('incomplete legacy processing identity is not automatically replayed', async () => temporary(async (filePath) => {
+  const store = new EvolutionStore({ filePath });
+  const timestamp = instant(1);
+  fs.writeFileSync(filePath, JSON.stringify({
+    schemaVersion: EVOLUTION_STORE_SCHEMA_VERSION,
+    revision: 0,
+    createdAt: timestamp,
+    updatedAt: timestamp,
+    snapshots: {}, comparisons: {}, identityIndex: {}, acceptedBaselines: {},
+    processing: { legacy: { cpsId: 'cpslai1', plugEventId: 'legacy-event', state: 'PENDING', updatedAt: timestamp } },
+    observerFailures: {},
+  }), 'utf8');
+  const before = fs.readFileSync(filePath, 'utf8');
+  await assert.rejects(store.recordCapture(capture('cpslai1', 'legacy-event', buildFunctionalSnapshot(loadAas(1)), 2)), {
+    code: 'EVOLUTION_IDENTITY_CONFLICT',
+  });
+  assert.equal(fs.readFileSync(filePath, 'utf8'), before);
+}));
+
 test('pending and failed processing records are recoverable and separate from immutable history', async () => temporary(async (filePath) => {
   const snapshot = buildFunctionalSnapshot(loadAas(2));
   const store = new EvolutionStore({ filePath });
-  await store.recordPending(capture('cpslai2', 'plug-pending', snapshot, 1));
-  await store.recordFailure({ ...capture('cpslai2', 'plug-failed', snapshot, 2), error: new Error('controlled failure') });
+  const pending = await store.recordPending(capture('cpslai2', 'plug-pending', snapshot, 1));
+  const failed = await store.recordFailure({ ...capture('cpslai2', 'plug-failed', snapshot, 2), error: new Error('controlled failure') });
+  assert.equal(pending.profileId, 'cpslai2-profile-plug-pending');
+  assert.equal(failed.profileId, 'cpslai2-profile-plug-failed');
   const outstanding = await new EvolutionStore({ filePath }).listProcessing();
   assert.deepEqual(outstanding.map((item) => item.state).sort(), ['FAILED', 'PENDING']);
   assert.equal((await store.listComparisons()).length, 0);

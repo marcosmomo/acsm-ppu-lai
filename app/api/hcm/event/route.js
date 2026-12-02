@@ -1,11 +1,11 @@
-import { registerEvent } from '../../../../services/memory/cognitiveEpisodicMemoryService.js';
+import { getHcmFacade } from '../../../../lib/acsm/hcmFacade.mjs';
 import { jsonError, jsonOk, readJsonBody } from '../_response.js';
 
 export async function POST(request) {
   try {
     const body = await readJsonBody(request);
     console.log('[HCM EVENT] request payload', body);
-    const result = registerEvent(body, {
+    const result = await getHcmFacade().registerEvent(body, {
       authenticatedIdentity: request.authenticatedIdentity || request.auth || null,
     });
     console.log('[HCM EVENT] response', {

@@ -45,7 +45,7 @@ test('the Analytics route reads and validates the cpsId query parameter', () => 
 test('client-side Analytics navigation preserves the root CPSProvider state', () => {
   assert.match(layoutSource, /<CPSProvider>[\s\S]*?\{children\}[\s\S]*?<\/CPSProvider>/);
   assert.match(contextSource, /const \[cpsAnalytics, setCpsAnalyticsState\] = useState\(\{\}\)/);
-  assert.match(contextSource, /const playPhaseCPS = useMemo\(\(\) => addedCPS\.filter\(isCpsInPlay\)/);
+  assert.match(contextSource, /const playPhaseCPS = useMemo\([\s\S]*?hasConfirmedPlayMembership/);
   assert.match(playSource, /<Link\s+href=\{analyticsHref\}/);
   assert.doesNotMatch(playSource, /<a\s+href=\{analyticsHref/);
 });

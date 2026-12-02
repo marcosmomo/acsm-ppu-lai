@@ -1,13 +1,10 @@
-import {
-  listEffectiveness,
-  registerEffectiveness,
-} from '../../../../services/memory/cognitiveEpisodicMemoryService.js';
+import { getHcmFacade } from '../../../../lib/acsm/hcmFacade.mjs';
 import { jsonError, jsonOk, readJsonBody } from '../_response.js';
 
 export async function GET(request) {
   try {
     const { searchParams } = new URL(request.url);
-    return jsonOk({ effectiveness: listEffectiveness({ limit: searchParams.get('limit') }) });
+    return jsonOk({ effectiveness: await getHcmFacade().listEffectiveness({ limit: searchParams.get('limit') }) });
   } catch (error) {
     return jsonError(error);
   }
@@ -17,7 +14,7 @@ export async function POST(request) {
   try {
     const body = await readJsonBody(request);
     console.log('[HCM EFFECTIVENESS] request payload', body);
-    const result = registerEffectiveness(body);
+    const result = await getHcmFacade().registerEffectiveness(body);
     console.log('[HCM EFFECTIVENESS] response', {
       status: 201,
       effectivenessId: result.effectiveness?.effectivenessId,

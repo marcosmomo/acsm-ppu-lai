@@ -3,9 +3,9 @@
   "version": "0.1.0",
   "private": true,
   "scripts": {
-    "dev": "next dev",
+    "dev": "next dev --hostname 127.0.0.1",
     "build": "next build",
-    "start": "next start",
+    "start": "next start --hostname 127.0.0.1",
     "test": "node --test test/*.test.mjs",
     "test:cps-lifecycle-mqtt": "node --test test/cps-lifecycle-mqtt.test.mjs",
     "test:play": "node --test test/play-service.test.mjs",
@@ -14,7 +14,14 @@
     "test:governance": "node --experimental-default-type=module --test test/governance-policies.test.mjs",
     "validate:play:local": "node test/play-local-validation.mjs",
     "validate:cpslai2:flow": "node test/validate-cps-lai-02-flow.mjs",
-    "lint": "eslint"
+    "experiment:n1": "npm run experiment --prefix services/cps-lai-03-federated-agent",
+    "experiment:n2": "npm run experiment:n2 --prefix services/cps-lai-03-federated-agent",
+    "lint": "eslint",
+    "e2e:d443a": "playwright test --config test/experimental/d443a/playwright.config.mjs",
+    "e2e:d443a:mock": "cross-env D443A_MODE=MOCK playwright test --config test/experimental/d443a/playwright.config.mjs",
+    "e2e:d443a:config": "playwright test --config test/experimental/d443a/playwright.config.mjs --list",
+    "test:d443a": "node test/experimental/d443a/unit/helpers.test.mjs",
+    "metrics:d443a": "node test/experimental/d443a/scripts/aggregate-metrics.mjs"
   },
   "dependencies": {
     "lucide-react": "^0.548.0",
@@ -27,9 +34,11 @@
     "recharts": "^3.8.1"
   },
   "devDependencies": {
+    "@playwright/test": "^1.57.0",
     "@eslint/eslintrc": "^3",
     "@types/react": "19.2.6",
     "eslint": "^9",
-    "eslint-config-next": "15.5.5"
+    "eslint-config-next": "15.5.5",
+    "cross-env": "^10.1.0"
   }
 }

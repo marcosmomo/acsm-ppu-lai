@@ -1,0 +1,17 @@
+{
+  "name": "CPS-LAI-01 — Distribution/Conveyor Station",
+  "baseUrl": "http://127.0.0.1:3101",
+  "sidecarEndpoint": "${SIDECAR_ENDPOINT_APPROVED}",
+  "organization": "${DATASPACE_ORGANIZATION}",
+  "equipmentSlug": "cpslai1",
+  "federation": {
+    "create": {
+      "name": "${FEDERATION_NAME}",
+      "type": "${FEDERATION_TYPE}"
+    }
+  },
+  "governance": {
+    "accessTokenTtlMinutes": 15,
+    "requiresManualApproval": true
+  }
+}

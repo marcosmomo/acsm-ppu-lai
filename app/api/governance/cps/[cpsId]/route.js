@@ -19,11 +19,22 @@ export async function POST(request, { params }) {
     const { cpsId } = await params;
     const body = await readJsonBody(request);
     if (body?.updatePolicies) {
+      if (!body?.profileId || !body?.plugCycleId || !body?.plugEventId) {
+        const error = new Error('Complete Governance Profile identity is required.');
+        error.status = 400;
+        error.details = { code: 'GOVERNANCE_IDENTITY_REQUIRED' };
+        throw error;
+      }
       return jsonOk(
         updateGovernanceProfile(
           cpsId,
           body?.policies || {},
-          body?.updatedBy || 'human-operator'
+          body?.updatedBy || 'human-operator',
+          {
+            profileId: body?.profileId || null,
+            plugCycleId: body?.plugCycleId || null,
+            plugEventId: body?.plugEventId || null,
+          }
         )
       );
     }

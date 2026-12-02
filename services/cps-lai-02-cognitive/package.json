@@ -1,0 +1,10 @@
+{
+  "name": "cpslai2-cognitive",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Experimental read-only cognitive service for CPS-LAI-02 Joining Station",
+  "type": "module",
+  "scripts": { "start": "node index.js" },
+  "engines": { "node": ">=20" },
+  "dependencies": { "mqtt": "^5.14.1" }
+}

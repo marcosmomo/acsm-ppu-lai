@@ -1,0 +1,8 @@
+{
+  "id": "acsm-ppu-lai",
+  "name": "ACSM-PPU-LAI",
+  "baseUrl": "http://127.0.0.1:3110",
+  "connectorId": "${DATASPACE_CONNECTOR_ID}",
+  "dataOwnerId": "${DATASPACE_OWNER_ID}",
+  "dataOwnerName": "${DATASPACE_ORGANIZATION}"
+}

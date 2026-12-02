@@ -6,6 +6,10 @@ import {
   CURRENT_PLUG_PHASE_LOG_FILE,
   parsePlugPhaseLogContent,
 } from '../../../lib/reports/plugPhaseExperimentLog';
+import {
+  normalizeCpsServiceHistoryId,
+  buildCpsLifecycleHistoryView,
+} from '../../../lib/acsm/cpsServiceHistory.mjs';
 
 const LOG_FILE = path.join(process.cwd(), CURRENT_PLUG_PHASE_LOG_FILE);
 let writeQueue = Promise.resolve();
@@ -19,9 +23,18 @@ async function readLog() {
   }
 }
 
-export async function GET() {
+export async function GET(request) {
   const log = await readLog();
-  return NextResponse.json(buildCurrentExperimentLog(log, new Date()));
+  const projected = buildCurrentExperimentLog(log, new Date());
+  const cpsId = new URL(request.url).searchParams.get('cpsId');
+  if (!cpsId) return NextResponse.json(projected, { headers: { 'Cache-Control': 'no-store' } });
+  const events = buildCpsLifecycleHistoryView(projected.events, cpsId, 25);
+  return NextResponse.json({
+    generatedAt: projected.generatedAt,
+    cpsId: events[0]?.cpsId || normalizeCpsServiceHistoryId(cpsId),
+    source: { type: 'PERSISTED_LIFECYCLE_HISTORY', readOnly: true },
+    events,
+  }, { headers: { 'Cache-Control': 'no-store' } });
 }
 
 export async function POST(request) {

@@ -67,6 +67,7 @@ export default function CPSAnalyticsFromContext({
   const level1PersistenceInputRef = useRef(null);
   const [level1MemorySamples, setLevel1MemorySamples] = useState(0);
   const [hcmPersistence, setHcmPersistence] = useState({ status: 'idle', repositoryId: '' });
+  const [deferredEnhancementsReady, setDeferredEnhancementsReady] = useState(false);
   const fallbackConfig = getActiveAcsmConfig();
   const activeConfig = acsmConfig?.id ? acsmConfig : fallbackConfig;
   const allowedCpsIds = getManagedCpsIdsForAcsm(activeConfig);
@@ -158,6 +159,11 @@ export default function CPSAnalyticsFromContext({
     level1KnowledgePackage,
     cps,
   };
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => setDeferredEnhancementsReady(true), 0);
+    return () => window.clearTimeout(timer);
+  }, []);
 
   useEffect(() => {
     if (!level1CognitiveSignature) return;
@@ -447,7 +453,7 @@ export default function CPSAnalyticsFromContext({
         adaptiveIntelligence={adaptiveIntelligence}
         getCanonicalOperationalState={getCanonicalOperationalState}
       />
-      {hasData && <GenerativeAIInterpretationPanel
+      {hasData && deferredEnhancementsReady && <GenerativeAIInterpretationPanel
         level="level1"
         contextType="operational"
         knowledgePackage={level1KnowledgePackage}

@@ -1,0 +1,4 @@
+scenarioId,protocol,acsmHost,acsmPort,sidecarHost,sidecarPort,equipmentSlug,resourceId,cpsId,federationId,assetId,consumerIdentity
+D4.43A,http,127.0.0.1,3000,127.0.0.1,3100,cpslai1,operational,cpslai1,rAWNVpN1emuyWIL71B95,Hajb3AHI8nlA1t8igEIn,mes-lai-01
+D4.43A,http,127.0.0.1,3000,127.0.0.1,3100,cpslai2,cognitive,cpslai2,rAWNVpN1emuyWIL71B95,UuFZpm0UhNSI4ToFkh8x,mes-lai-01
+D4.43A,http,127.0.0.1,3000,127.0.0.1,3100,cpslai3,operational,cpslai3,rAWNVpN1emuyWIL71B95,reZex4XY7kjYqani0VGO,mes-lai-01

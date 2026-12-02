@@ -6,10 +6,19 @@ import test from 'node:test';
 
 import {
   CPSLAI1_OFFICIAL_AAS_REFERENCE,
+  CPSLAI1_PREVIOUS_OFFICIAL_AAS_REFERENCE,
   CPSLAI2_OFFICIAL_AAS_REFERENCE,
+  CPSLAI2_PREVIOUS_OFFICIAL_AAS_REFERENCE,
   CPSLAI3_OFFICIAL_AAS_REFERENCE,
+  CPSLAI3_PREVIOUS_OFFICIAL_AAS_REFERENCE,
+  CANDIDATE_AAS_REFERENCES,
+  ACTIVE_OFFICIAL_AAS_REFERENCES,
+  HISTORICAL_OFFICIAL_AAS_REFERENCES,
   OFFICIAL_AAS_CATALOG,
+  VERSIONED_AAS_REFERENCE_CATALOG,
   createOfficialAasDocumentSource,
+  getActiveOfficialAasReference,
+  resolveOfficialAasReferenceByHash,
 } from '../lib/evolution/officialAasCatalog.mjs';
 import { createVerifiableAasDocumentSource, createConfinedAasFileReader } from '../lib/evolution/verifiableAasDocumentSource.mjs';
 
@@ -48,6 +57,47 @@ test('catalog references and entries are immutable and only explicit official id
   await assert.rejects(source().resolve({ referenceId: '../../cps-lai-01-aas-acsm-compatible-revised.json' }), {
     code: 'AAS_REFERENCE_NOT_AUTHORIZED',
   });
+});
+
+test('active references are explicit and candidates remain metadata-only', async () => {
+  assert.deepEqual(Object.keys(ACTIVE_OFFICIAL_AAS_REFERENCES).sort(), ['cpslai1', 'cpslai2', 'cpslai3']);
+  assert.deepEqual(HISTORICAL_OFFICIAL_AAS_REFERENCES, [
+    CPSLAI1_PREVIOUS_OFFICIAL_AAS_REFERENCE,
+    CPSLAI2_PREVIOUS_OFFICIAL_AAS_REFERENCE,
+    CPSLAI3_PREVIOUS_OFFICIAL_AAS_REFERENCE,
+  ]);
+  for (const entry of [CPSLAI1_OFFICIAL_AAS_REFERENCE, CPSLAI2_OFFICIAL_AAS_REFERENCE, CPSLAI3_OFFICIAL_AAS_REFERENCE]) {
+    assert.equal(getActiveOfficialAasReference(entry.cpsId).referenceId, entry.referenceId);
+  }
+  assert.equal(CANDIDATE_AAS_REFERENCES.length, 6);
+  for (const candidate of CANDIDATE_AAS_REFERENCES) {
+    assert.equal(VERSIONED_AAS_REFERENCE_CATALOG[candidate.referenceId].authorizationStatus, 'CANDIDATE');
+    assert.equal(candidate.operational, false);
+    assert.equal(OFFICIAL_AAS_CATALOG[candidate.referenceId], undefined);
+    const candidateBytes = fs.readFileSync(path.join(rootDir, candidate.locator));
+    assert.equal(createHash('sha256').update(candidateBytes).digest('hex'), candidate.contentHash);
+    await assert.rejects(source().resolve({ referenceId: candidate.referenceId }), { code: 'AAS_REFERENCE_NOT_AUTHORIZED' });
+  }
+  assert.deepEqual(
+    [CPSLAI1_OFFICIAL_AAS_REFERENCE, CPSLAI2_OFFICIAL_AAS_REFERENCE, CPSLAI3_OFFICIAL_AAS_REFERENCE]
+      .map(({ referenceId, contentHash }) => [referenceId, contentHash]),
+    [['cpslai1-official-eclass-v1-r4', 'ed544e0a716b6ec0264b1ba610f4bbb86799da6f76342c14ef60920d633b195d'],
+      ['cpslai2-official-eclass-v1-r3', '6316732f9a432b93ce38ad572f63b8ca29da268fb7d9aab993d10f012468d0db'],
+      ['cpslai3-official-eclass-v1-r3', '205bdf00768bd0784b181bfcb11642afcd8b1a790a9f781ff9c7ea8d1c588ade']],
+  );
+});
+
+test('frozen historical lookup requires the exact hash and all matching identities', () => {
+  const ref = CPSLAI2_OFFICIAL_AAS_REFERENCE;
+  assert.equal(resolveOfficialAasReferenceByHash({
+    cpsId: ref.cpsId, contentHash: ref.contentHash, aasId: ref.aasId, assetId: ref.assetId,
+  }).referenceId, ref.referenceId);
+  assert.throws(() => resolveOfficialAasReferenceByHash({
+    cpsId: ref.cpsId, contentHash: 'f'.repeat(64), aasId: ref.aasId, assetId: ref.assetId,
+  }), { code: 'AAS_FROZEN_REFERENCE_NOT_FOUND' });
+  assert.throws(() => resolveOfficialAasReferenceByHash({
+    cpsId: ref.cpsId, contentHash: ref.contentHash, aasId: 'urn:wrong', assetId: ref.assetId,
+  }), { code: 'AAS_FROZEN_REFERENCE_NOT_FOUND' });
 });
 
 test('requested hash mismatch and path escape are rejected', async () => {
@@ -91,7 +141,13 @@ test('invalid documents and catalog identity mismatches fail closed', async () =
   });
   await assert.rejects(invalidSource.resolve({ referenceId: entry.referenceId }), { code: 'AAS_DOCUMENT_INVALID' });
 
-  await assert.rejects(source().resolve({ referenceId: entry.referenceId, cpsId: 'cpslai2' }), {
+  const bytes = fs.readFileSync(path.join(rootDir, entry.locator));
+  const entryHash = createHash('sha256').update(bytes).digest('hex');
+  const identityCheckedSource = createVerifiableAasDocumentSource({
+    catalog: { [entry.referenceId]: { ...entry, contentHash: entryHash } },
+    source: { read: () => bytes },
+  });
+  await assert.rejects(identityCheckedSource.resolve({ referenceId: entry.referenceId, cpsId: 'cpslai2' }), {
     code: 'AAS_IDENTITY_MISMATCH',
   });
 });
@@ -100,5 +156,5 @@ test('catalog and source stay isolated from PPU operations and experimental cata
   const implementation = fs.readFileSync(path.resolve('lib/evolution/officialAasCatalog.mjs'), 'utf8');
   assert.doesNotMatch(implementation, /PlugFase|CPSContext|governanceStore|EvolutionStore|fetch\(|experimentalAasCatalog/);
   assert.match(implementation, /createVerifiableAasDocumentSource/);
-  assert.equal(Object.keys(OFFICIAL_AAS_CATALOG).length, 3);
+  assert.equal(Object.keys(OFFICIAL_AAS_CATALOG).length, 6);
 });

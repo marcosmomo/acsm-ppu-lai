@@ -25,7 +25,13 @@ const humanAuthorization = { authenticated: true, authorized: true, trusted: tru
 const receipt = (permission) => ({ verified: true, principal: { type: 'LIFECYCLE_AUTHORITY', ...authoritySource }, authorizationId: 'int-evo-8-fixture-auth', scheme: 'INT_EVO_8_OFFLINE_FIXTURE', claimsHash: 'int-evo-8-claims', permission });
 const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex');
 
-export function createStack(root, { coordinate = undefined, sourceOverride = null, archiveOverride = null, catalogOverride = null } = {}) {
+export function createStack(root, {
+  coordinate = undefined,
+  sourceOverride = null,
+  archiveOverride = null,
+  catalogOverride = null,
+  initialStateByCps = { cpslai1: 'idle' },
+} = {}) {
   const governancePath = path.join(root, 'governance.json');
   fs.mkdirSync(root, { recursive: true });
   fs.copyFileSync(path.join(projectRoot, 'test', 'fixtures', 'governance-repository', 'current-valid.json'), governancePath);
@@ -33,7 +39,7 @@ export function createStack(root, { coordinate = undefined, sourceOverride = nul
   const facade = new TransactionalGovernanceFacade({ repository, now: () => fixedNow });
   const adapters = new TransactionalGovernanceAdapters({ facade });
   const lifecycleAuthority = new TransactionalLifecycleAuthority({
-    repository, source: authoritySource, now: () => fixedNow, initialStateByCps: { cpslai1: 'idle' },
+    repository, source: authoritySource, now: () => fixedNow, initialStateByCps,
     verifyTransitionResult: (_result, { permission }) => receipt(permission),
   });
   const evidenceRepository = new LifecycleEvidenceRepository({

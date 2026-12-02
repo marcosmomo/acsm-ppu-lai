@@ -1,0 +1,33 @@
+{
+  "checkedAt": "2026-11-18T22:48:58-03:00",
+  "mode": "CONTROLLED_LIVE_READ_ONLY",
+  "toolchain": {
+    "playwright": { "version": "1.65.1", "configured": true },
+    "chromium": { "installed": true, "build": "1255" },
+    "java": { "available": true, "version": "24.0.2" },
+    "jmeter": { "available": false, "run1x1": "NOT_RUN" }
+  },
+  "services": {
+    "acsm": { "port": 3000, "listening": true, "probeStatus": 200 },
+    "sidecar": { "port": 3100, "listening": true, "protectedProbeStatus": 404 },
+    "cpslai1": { "port": 3101, "listening": true, "openApiStatus": 200 },
+    "cpslai2": { "port": 3102, "listening": true, "openApiStatus": 200 },
+    "cpslai3": { "port": 3103, "listening": true, "openApiStatus": 200 },
+    "meslai01": { "port": 3104, "listening": true, "statusProbe": 200, "startedByD443B": true },
+    "acsmDataApi": { "port": 3110, "listening": true, "unauthenticatedStatus": 401 },
+    "mongodb": { "port": 27017, "listening": true },
+    "remoteDataSpace": { "reachable": true, "discoveryStatus": 200 },
+    "cloudflared": { "processCount": 2, "effectiveMappingVerified": false }
+  },
+  "interfaceInspection": { "status": "PASSED", "actions": "READ_ONLY" },
+  "security": {
+    "globalBearerRemoved": true,
+    "credentialsFromEnvironmentOnly": true,
+    "headersBodiesAndUrlsSaved": false,
+    "knownSecretPatternScan": "PASSED"
+  },
+  "missingReferences": [
+    "docs/contracts/M2M-API-versão0911.md",
+    "test/experimental/d443a/jmeter/reference/Cenario2-carga.jmx"
+  ]
+}

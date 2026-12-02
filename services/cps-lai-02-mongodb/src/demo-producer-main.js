@@ -1,0 +1,14 @@
+import fs from 'node:fs';
+import { createRequire } from 'node:module';
+const require=createRequire(new URL('../../cps-lai-01-mongodb/package.json',import.meta.url));
+const mqtt=require('mqtt');
+const flow=JSON.parse(fs.readFileSync(new URL('../../../node-red/lai/flows/cps-lai-02-demo-temporary.json',import.meta.url),'utf8'));
+const byId=new Map(flow.map(node=>[node.id,node])); const values=new Map();
+const state={get:key=>values.get(key),set:(key,value)=>values.set(key,value)};
+const invoke=(id,msg)=>new Function('msg','flow','node',byId.get(id).func)(msg,state,{status(){}});
+const controller=(payload)=>invoke('cpslai2_demo_temp_controller',{payload,_demoNowMs:Date.now()});
+controller({command:'reset'}); controller({command:'select',scenario:'automatic_running'}); controller({command:'start'});
+const client=mqtt.connect('mqtt://127.0.0.1:1883',{clientId:'cpslai2-temp-demo-isolated',clean:true,protocolVersion:4});
+const publish=()=>{ const output=invoke('cpslai2_demo_temp_snapshot',{_demoNowMs:Date.now()}); if(output?.[1]) output[1]=invoke('cpslai2_demo_temp_status_contract',output[1]); for(const message of (output||[]).slice(0,4).filter(Boolean)){ const payload=JSON.parse(message.payload); payload.evidenceOrigin='DEMONSTRATION_SYNTHETIC'; payload.physicalValidation=false; client.publish(message.topic,JSON.stringify(payload),{qos:1,retain:false}); } };
+client.on('connect',()=>{publish();}); const timer=setInterval(publish,2000);
+const close=()=>{clearInterval(timer);controller({command:'stop'});client.end(false,{},()=>process.exit(0));}; process.on('SIGINT',close); process.on('SIGTERM',close);

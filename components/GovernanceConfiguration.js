@@ -20,6 +20,8 @@ export default function GovernanceConfiguration({
   isOpen = false,
   isLoading = false,
   errorMessage = '',
+  diagnosticEnabled = false,
+  diagnosticStatus = '',
 }) {
   const profile = cps?.governanceProfile || null;
   const actions = useMemo(
@@ -50,6 +52,25 @@ export default function GovernanceConfiguration({
     setLocalError('');
     setSuccessMessage('');
   }, [actions, profile?.profileId, profile?.profileVersion, profile?.updatedAt, profile?.status]);
+
+  useEffect(() => {
+    if (!diagnosticEnabled || !isOpen || typeof document === 'undefined') return;
+    const dialog = document.querySelector('.governance-modal-overlay [role="dialog"]');
+    console.info('[Governance] modal mounted', {
+      open: isOpen,
+      cpsId: cps?.id || null,
+      portalMountedInBody: Boolean(dialog && document.body.contains(dialog)),
+    });
+  }, [cps?.id, diagnosticEnabled, isOpen]);
+
+  useEffect(() => {
+    if (!diagnosticEnabled || !isOpen) return;
+    console.info('[Governance] active profile resolved', {
+      cpsId: cps?.id || null,
+      profileId: profile?.profileId || null,
+      status: profile?.status || 'NOT_DEFINED',
+    });
+  }, [cps?.id, diagnosticEnabled, isOpen, profile?.profileId, profile?.status]);
 
   const conceptualPolicies = useMemo(
     () =>
@@ -103,7 +124,7 @@ export default function GovernanceConfiguration({
           autonomousLimit: Number(policy.autonomousLimit),
           humanApprovalLimit: Number(policy.humanApprovalLimit),
         })),
-      });
+      }, profile);
       if (!savedProfile) throw new Error('Unable to save Governance Profile changes.');
       setLocalError('');
       setSuccessMessage('Governance Profile changes saved. Status remains PENDING APPROVAL.');
@@ -114,6 +135,9 @@ export default function GovernanceConfiguration({
   };
 
   const handleReview = () => {
+    if (diagnosticEnabled) {
+      console.info('[Governance] button clicked', { cpsId: cps?.id || cps?.cpsId || null });
+    }
     if (onReview) {
       onReview(cps);
       return;
@@ -122,7 +146,7 @@ export default function GovernanceConfiguration({
   };
 
   return (
-    <div className="governance-config">
+    <div className={`governance-config${isOpen ? '' : ' governance-config-compact'}`}>
       <div className="governance-config-header">
         <div>
           <div className="plug-asset-box-title">Governance Profile</div>
@@ -130,12 +154,35 @@ export default function GovernanceConfiguration({
             {txt(profile?.profileId)} | v{txt(profile?.profileVersion, '1')}
           </div>
         </div>
-        <span className={`governance-status governance-status-${String(profile?.status || '').toLowerCase()}`}>
-          {formatStatus(profile?.status)}
-        </span>
+        {isOpen ? (
+          <span className={`governance-status governance-status-${String(profile?.status || '').toLowerCase()}`}>
+            {formatStatus(profile?.status)}
+          </span>
+        ) : null}
       </div>
 
-      <div className="governance-config-grid">
+      {!isOpen ? (
+        <div className={`governance-config-compact-controls${diagnosticEnabled ? ' has-diagnostics' : ''}`}>
+          <span className={`governance-status governance-status-${String(profile?.status || '').toLowerCase()}`}>
+            {formatStatus(profile?.status)}
+          </span>
+          <button
+            type="button"
+            className="restart-btn governance-apply-button"
+            onClick={handleReview}
+            disabled={isLoading}
+          >
+            Apply Governance
+          </button>
+          {diagnosticEnabled && diagnosticStatus ? (
+            <span className="governance-diagnostic-indicator" role="status" aria-live="polite">
+              {diagnosticStatus}
+            </span>
+          ) : null}
+        </div>
+      ) : null}
+
+      {isOpen ? <div className="governance-config-grid">
         <div>
           <span>CPS</span>
           <strong>{txt(cps?.id)}</strong>
@@ -158,7 +205,7 @@ export default function GovernanceConfiguration({
         </div>
         {isApproved ? <div><span>Approved At</span><strong>{txt(profile?.approvedAt)}</strong></div> : null}
         {isApproved ? <div><span>Approved By</span><strong>{txt(profile?.approvedBy)}</strong></div> : null}
-      </div>
+      </div> : null}
 
       {isOpen ? (
         <>
@@ -181,6 +228,16 @@ export default function GovernanceConfiguration({
           {isApproved ? (
             <div className="plug-feedback plug-feedback-success" role="status">
               Governance Profile is approved and read-only.
+            </div>
+          ) : null}
+          {profile?.status === 'DENIED' ? (
+            <div className="plug-feedback plug-feedback-error" role="alert">
+              This active Plug cycle was denied by human review and cannot be approved or played. Re-evaluation requires closing this cycle through the authorized lifecycle process, then starting a new Plug; the new cycle creates a fresh PENDING_APPROVAL profile. This dialog does not reopen or replace the denied profile.
+            </div>
+          ) : null}
+          {!profile && !isLoading && !errorMessage ? (
+            <div className="governance-no-profile" role="status">
+              No active Governance Profile is associated with this CPS. Start the authorized Plug process to create a profile for human review.
             </div>
           ) : null}
 
@@ -241,13 +298,10 @@ export default function GovernanceConfiguration({
         </>
       ) : null}
 
-      <div className="governance-config-actions">
-        <button type="button" className="restart-btn" onClick={handleReview} disabled={isLoading}>
-          Review Governance
-        </button>
-        {isOpen ? (
-          <>
-            {isPendingApproval ? (
+      {isOpen ? (
+        <div className="governance-config-actions">
+          {isPendingApproval ? (
+            <>
               <button
                 type="button"
                 className="restart-btn"
@@ -256,29 +310,29 @@ export default function GovernanceConfiguration({
               >
                 Save Changes
               </button>
-            ) : null}
-            <button
-              type="button"
-              className="start-ops-btn"
-              onClick={() => onApprove?.(cps?.id)}
-              disabled={isLoading || !canApprove}
-            >
-              Approve Governance
-            </button>
-            <button
-              type="button"
-              className="exit-btn"
-              onClick={() => onReject?.(cps?.id)}
-              disabled={isLoading || profile?.status === 'DENIED'}
-            >
-              Reject Governance
-            </button>
-            <button type="button" className="modal-cancel-btn" onClick={onClose}>
-              Close
-            </button>
-          </>
-        ) : null}
-      </div>
+                <button
+                  type="button"
+                  className="start-ops-btn"
+                  onClick={() => onApprove?.(cps?.id, profile)}
+                  disabled={isLoading || !canApprove}
+                >
+                  Approve Governance
+                </button>
+                <button
+                  type="button"
+                  className="exit-btn"
+                  onClick={() => onReject?.(cps?.id, profile)}
+                  disabled={isLoading}
+                >
+                  Reject Governance
+                </button>
+            </>
+          ) : null}
+          <button type="button" className="modal-cancel-btn" onClick={onClose}>
+            Close
+          </button>
+        </div>
+      ) : null}
     </div>
   );
 }

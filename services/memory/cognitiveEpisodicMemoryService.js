@@ -1,8 +1,15 @@
 import fs from 'fs';
 import path from 'path';
 import crypto from 'crypto';
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { retrieveLevel1Experiences as evaluateLevel1Experiences } from '../../lib/hcm/experienceRetrieval.mjs';
-import { buildHumanProvenance, resolveHumanContributor } from '../../lib/hcm/cognitiveProvenance.mjs';
+import { isAssociatableCognitiveKnowledgeSource } from '../../lib/hcm/systemicKnowledge.mjs';
+import {
+  buildHumanProvenance,
+  isLocalHcmCpsId,
+  resolveHumanContributor,
+} from '../../lib/hcm/cognitiveProvenance.mjs';
+import { assertSynchronousHcmJsonMode } from '../../lib/acsm/hcmMongoPersistence.mjs';
 
 const DEFAULT_TIMEOUT_MS = 60 * 60 * 1000;
 const DEFAULT_PARTIAL_GAIN_THRESHOLD = 0.01;
@@ -42,6 +49,7 @@ const IMMUTABLE_KNOWLEDGE_FIELDS = new Set([
 const inMemoryStore = { episodes: [], events: [], decisions: [], effectiveness: [], knowledgeItems: [] };
 const HCM_READ_CACHE_KEY = '__acsmHcmReadCache';
 const ownedWriterLeases = new Map();
+const mongoHcmContext = new AsyncLocalStorage();
 
 const dataFilePath = () =>
   process.env.HCM_STORE_PATH || path.join(process.cwd(), 'data', 'hcm-store.json');
@@ -187,6 +195,9 @@ const getReadCache = () => {
 };
 
 const readStore = ({ cached = false } = {}) => {
+  const mongoContext = mongoHcmContext.getStore();
+  if (mongoContext) return normalizeStore(clone(mongoContext.store));
+  assertSynchronousHcmJsonMode();
   try {
     const file = dataFilePath();
     if (!fs.existsSync(file)) return normalizeStore(inMemoryStore);
@@ -221,6 +232,12 @@ const readStore = ({ cached = false } = {}) => {
 
 const writeStore = (store) => {
   const normalized = normalizeStore(store);
+  const mongoContext = mongoHcmContext.getStore();
+  if (mongoContext) {
+    Object.assign(mongoContext.store, normalized);
+    mongoContext.written = true;
+    return clone(normalized);
+  }
   const file = dataFilePath();
   fs.mkdirSync(path.dirname(file), { recursive: true });
   acquireWriterLease(file);
@@ -254,6 +271,16 @@ const writeStore = (store) => {
   cache.size = stat.size;
   cache.store = normalized;
   return clone(normalized);
+};
+
+/** Execute one unchanged synchronous HCM business operation over an async Mongo snapshot. */
+export const runWithMongoHcmSnapshot = async (store, operation, persist) => {
+  if (typeof operation !== 'function' || typeof persist !== 'function') throw new Error('HCM_MONGODB_OPERATION_CONTRACT_INVALID');
+  const context = { store, written: false };
+  const result = mongoHcmContext.run(context, operation);
+  if (result && typeof result.then === 'function') throw new Error('HCM_MONGODB_OPERATION_MUST_BE_SYNCHRONOUS');
+  if (context.written) await persist(context.store);
+  return result;
 };
 
 const pickPath = (source, paths) => {
@@ -446,8 +473,8 @@ const validateKnowledgeAssociation = (store, knowledgeItem, episodeId) => {
     error.status = 409;
     throw error;
   }
-  if (safeText(knowledgeItem.source).toLowerCase() !== 'level1') {
-    const error = new Error('Only Level 1 knowledge can be associated with an HCM episode.');
+  if (!isAssociatableCognitiveKnowledgeSource(knowledgeItem.source)) {
+    const error = new Error('Only Level 1, learning or reasoning knowledge can be associated with an HCM episode.');
     error.status = 422;
     throw error;
   }
@@ -551,6 +578,20 @@ export const registerEvent = (payload = {}, options = {}) => {
   const rawSource = safeText(payload.source, 'acsm1').toLowerCase();
   const source = VALID_EVENT_SOURCES.has(rawSource) ? rawSource : 'acsm1';
   const eventType = safeText(payload.eventType).toLowerCase();
+  const requestedEventId = safeText(payload.eventId);
+
+  if (requestedEventId) {
+    const existingById = store.events.find((event) => event.eventId === requestedEventId);
+    if (existingById) {
+      if (existingById.episodeId !== episodeId || existingById.eventType !== eventType || existingById.source !== source) {
+        const error = new Error('The supplied HCM eventId is already used by a different event.');
+        error.status = 409;
+        error.details = { code: 'HCM_EVENT_ID_CONFLICT', eventId: requestedEventId };
+        throw error;
+      }
+      return { event: clone(existingById), episode: getCompleteEpisode(store, existingById.episodeId), reused: true };
+    }
+  }
 
   if (!episodeId || !store.episodes.some((episode) => episode.episodeId === episodeId)) {
     const error = new Error('A valid episodeId is required to register an HCM event.');
@@ -567,7 +608,7 @@ export const registerEvent = (payload = {}, options = {}) => {
   let content = clone(payload.content ?? {});
   const humanContribution = eventType === 'human_observation' ||
     eventType === 'feedback' && safeText(payload.contributionType ?? content.contributionType).toLowerCase() === 'human';
-  if (humanContribution && normalizeCpsId(store.episodes.find((episode) => episode.episodeId === episodeId)?.targetCps) === 'cpslai1') {
+  if (humanContribution && isLocalHcmCpsId(store.episodes.find((episode) => episode.episodeId === episodeId)?.targetCps)) {
     const contributor = resolveHumanContributor({
       authenticatedIdentity: options.authenticatedIdentity,
       declaredIdentity: payload.observedBy ?? content.observedBy ?? payload.contributedBy ?? content.contributedBy,
@@ -599,7 +640,7 @@ export const registerEvent = (payload = {}, options = {}) => {
   }
 
   const event = {
-    eventId: makeId('hcm_event'),
+    eventId: requestedEventId || makeId('hcm_event'),
     episodeId,
     timestamp,
     source,
@@ -672,7 +713,7 @@ export const registerDecision = (payload = {}, options = {}) => {
     recommendation: safeText(payload.recommendation),
     rationale,
     expectedGain: toFiniteNumber(payload.expectedGain, null),
-    ...(targetCps === 'cpslai1'
+    ...(isLocalHcmCpsId(targetCps)
       ? {
           provenance: buildHumanProvenance({
             origin: decidedBy,
@@ -997,7 +1038,7 @@ export const curateKnowledgeItem = (knowledgeId, payload = {}, options = {}) => 
     curatedBy: contributor.subject || null,
     curatedAt,
     contributor,
-    ...(normalizeCpsId(existing.cpsId) === 'cpslai1'
+    ...(isLocalHcmCpsId(existing.cpsId)
       ? {
           provenance: buildHumanProvenance({
             origin: contributor.subject,

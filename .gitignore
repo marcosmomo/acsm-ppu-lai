@@ -61,6 +61,8 @@ Thumbs.db
 # ==================================================
 /data/hcm-recovery-backups/
 /data/hcm-store.json.writer.lock*/
+/data/hcm-level2-store.json
+/data/hcm-level2-store.json.writer.lock*/
 
 # Backups e artefatos temporários locais
 *.backup
@@ -86,4 +88,15 @@ Thumbs.db
 .env*
 !.env.example
 !**/.env.example
+
+
+node_modules/
+.runtime-logs/
+/data/maintenance-backups/
+*.tsbuildinfo
+*.pem
+*.key
+*.pfx
+*.p12
+.cloudflared/
 

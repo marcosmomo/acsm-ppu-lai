@@ -174,3 +174,32 @@ test('governance episode is defensively excluded even though Phase A normally fi
   assert.ok(result.reasonCodes.includes('GOVERNANCE_EPISODE_EXCLUDED'));
   assert.equal(result.eligibilityClassification, 'CONTEXT_ONLY');
 });
+
+test('current persisted operational episode remains CONTEXT_ONLY', () => {
+  const store = JSON.parse(fs.readFileSync('data/hcm-store.json', 'utf8'));
+  const currentContext = { cpsId: 'cpslai1', operationalState: 'RUNNING', dominantLoss: 'performance', oee: 0.7 };
+  const experiences = retrieveLevel1Experiences({ ...store, currentContext, before: new Date().toISOString(), limit: 10 });
+  const experience = experiences.find((item) => item.episodeId === 'hcm_episode_1792507145775_pq610253');
+  assert.ok(experience);
+  const episode = store.episodes.find((item) => item.episodeId === experience.episodeId);
+  const knowledgeItem = store.knowledgeItems.find((item) => item.knowledgeId === experience.knowledgeId);
+  const decisionEvidence = store.decisions.find((item) => item.episodeId === experience.episodeId);
+  const feedbackEvidence = store.events.find((item) => item.episodeId === experience.episodeId && item.eventType === 'feedback');
+  const effectivenessEvidence = store.effectiveness.find((item) => item.episodeId === experience.episodeId);
+  const result = qualifyHistoricalEvidence({
+    experience,
+    episode,
+    knowledgeItem,
+    currentContext,
+    decisionEvidence,
+    feedbackEvidence,
+    effectivenessEvidence,
+  });
+  assert.equal(result.eligibilityClassification, 'CONTEXT_ONLY');
+  assert.ok(result.reasonCodes.includes('KNOWLEDGE_PRECEDES_EPISODE'));
+  assert.ok(result.reasonCodes.includes('HISTORICAL_CONTEXT_MISSING'));
+  assert.ok(result.reasonCodes.includes('METRIC_SCALE_INVALID'));
+  assert.ok(result.reasonCodes.includes('HUMAN_DECISION_UNAUTHENTICATED'));
+  assert.ok(result.reasonCodes.includes('EXECUTION_EVIDENCE_MISSING'));
+  assert.ok(result.reasonCodes.includes('CONFOUNDER_ASSESSMENT_MISSING'));
+});

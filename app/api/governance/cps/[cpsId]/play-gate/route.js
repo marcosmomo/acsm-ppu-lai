@@ -1,11 +1,17 @@
 import { getPlugState } from '../../../../../../lib/acsm/plugStore.mjs';
-import { evaluateLifecyclePlayGate } from '../../../../../../lib/governance/lifecycleGate.mjs';
-import { getGovernanceProfile } from '../../../../../../services/governance/governanceStore';
-import { jsonOk } from '../../../_response';
+import { evaluateActiveLifecyclePlayGate } from '../../../../../../lib/governance/playGateService.mjs';
+import { getActiveGovernanceProfile } from '../../../../../../services/governance/governanceStore.js';
+import { jsonError, jsonOk, readJsonBody } from '../../../_response.js';
 
-export async function POST(_request, { params }) {
-  const { cpsId } = await params;
-  const { profile } = getGovernanceProfile(cpsId);
-  const result = evaluateLifecyclePlayGate({ cpsId, profile, plugState: getPlugState() });
-  return jsonOk(result, result.status);
+export async function POST(request, { params }) {
+  try {
+    const { cpsId } = await params;
+    const expected = await readJsonBody(request);
+    const result = evaluateActiveLifecyclePlayGate({
+      cpsId, expected, getActiveGovernanceProfile, getPlugState,
+    });
+    return jsonOk(result, result.status);
+  } catch (error) {
+    return jsonError(error);
+  }
 }

@@ -23,10 +23,10 @@ const useStore = (name) => {
 };
 const assertContract = (event) => assert.deepEqual(validateMessage(PPU_TOPIC, event).errors, undefined);
 
-test('successful Plug request prepares a contract-compatible PLUG:REQUESTED fact', () => {
+test('successful Plug request prepares a contract-compatible PLUG:REQUESTED fact', async () => {
   const file = useStore('plug-route');
   try {
-    const governance = createGovernanceProfileForPlug('cpslai1', { id: 'cpslai1' }, { plugEventId: 'plug-request-001' });
+    const governance = await createGovernanceProfileForPlug('cpslai1', { id: 'cpslai1' }, { plugEventId: 'plug-request-001' });
     const ppuEvent = buildPlugRequestedPpuEvent({
       cpsId: 'cpslai1',
       plugEventId: 'plug-request-001',
@@ -45,11 +45,11 @@ test('successful Plug request prepares a contract-compatible PLUG:REQUESTED fact
   } finally { fs.rmSync(file, { force: true }); }
 });
 
-test('effective approval prepares a correlated explicit human decision, not a Play request', () => {
+test('effective approval prepares a correlated explicit human decision, not a Play request', async () => {
   const file = useStore('approval');
   try {
-    const plug = createGovernanceProfileForPlug('cpslai1', { id: 'cpslai1' }, { plugEventId: 'plug-approval-001' });
-    const approved = approveGovernanceProfile('cpslai1', 'operator-a');
+    const plug = await createGovernanceProfileForPlug('cpslai1', { id: 'cpslai1' }, { plugEventId: 'plug-approval-001' });
+    const approved = await approveGovernanceProfile('cpslai1', 'operator-a');
     assert.equal(approved.ppuEvent.operation, 'GOVERNANCE_APPROVAL');
     assert.equal(approved.ppuEvent.result, 'GOVERNANCE_DECIDED');
     assert.equal(approved.ppuEvent.correlationId, plug.profile.plugCycleId);
@@ -65,17 +65,17 @@ test('effective approval prepares a correlated explicit human decision, not a Pl
   } finally { fs.rmSync(file, { force: true }); }
 });
 
-test('effective rejection is explicit and a repeated non-effective rejection prepares no second event', () => {
+test('effective rejection is explicit and a repeated non-effective rejection prepares no second event', async () => {
   const file = useStore('rejection');
   try {
-    const plug = createGovernanceProfileForPlug('cpslai1', { id: 'cpslai1' }, { plugEventId: 'plug-rejection-001' });
-    const rejected = rejectGovernanceProfile('cpslai1', 'operator-b');
+    const plug = await createGovernanceProfileForPlug('cpslai1', { id: 'cpslai1' }, { plugEventId: 'plug-rejection-001' });
+    const rejected = await rejectGovernanceProfile('cpslai1', 'operator-b');
     assert.equal(rejected.ppuEvent.operation, 'GOVERNANCE_REJECTION');
     assert.equal(rejected.ppuEvent.result, 'GOVERNANCE_DECIDED');
     assert.equal(rejected.ppuEvent.correlationId, plug.profile.plugCycleId);
     assert.equal(rejected.ppuEvent.humanDecision.decision, 'REJECTED');
     assert.equal(validateMessage(PPU_TOPIC, rejected.ppuEvent).ok, true);
-    assert.equal(rejectGovernanceProfile('cpslai1', 'operator-b').ppuEvent, null);
+    assert.equal((await rejectGovernanceProfile('cpslai1', 'operator-b')).ppuEvent, null);
     const persisted = JSON.parse(fs.readFileSync(file, 'utf8'));
     assert.equal(persisted.profiles.cpslai1.status, 'DENIED');
     assert.equal(Object.keys(persisted.ppuOutbox).length, 1);

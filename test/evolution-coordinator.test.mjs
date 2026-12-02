@@ -24,7 +24,7 @@ async function temporary(run) {
 }
 
 const accepted = (store, cpsId, plugEventId, plugCycleId, aas, second = 1) => ({
-  store, cpsId, plugEventId, plugCycleId, aas, plugAccepted: true,
+  store, cpsId, plugEventId, plugCycleId, profileId: `${cpsId}-profile-${plugCycleId}`, aas, plugAccepted: true,
   capturedAt: `2026-10-13T14:00:${String(second).padStart(2, '0')}.000Z`,
   provenance: { fixture: 'CONTROLLED_TEST_AAS' },
 });

@@ -1,0 +1,13 @@
+# Template D3.7. Não contém credenciais e não deve ser executado como está.
+# Copie para um local protegido fora do Git após criar o Named Tunnel aprovado.
+tunnel: <TUNNEL_UUID>
+credentials-file: C:\ProgramData\cloudflared\<TUNNEL_UUID>.json
+
+ingress:
+  - hostname: <SIDECAR_HOSTNAME_APPROVED>
+    path: ^/api/(status|equipment|tokens(?:/[^/]+)?|access-log|proxy/[^/]+/(?:data|aas))$
+    service: http://127.0.0.1:3100
+    originRequest:
+      connectTimeout: 10s
+      noHappyEyeballs: true
+  - service: http_status:404

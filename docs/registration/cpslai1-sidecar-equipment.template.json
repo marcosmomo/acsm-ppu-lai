@@ -1,0 +1,8 @@
+{
+  "id": "cpslai1",
+  "name": "CPS-LAI-01 — Distribution/Conveyor Station",
+  "baseUrl": "http://127.0.0.1:3101",
+  "connectorId": "${DATASPACE_CONNECTOR_ID}",
+  "dataOwnerId": "${DATASPACE_OWNER_ID}",
+  "dataOwnerName": "${DATASPACE_ORGANIZATION}"
+}

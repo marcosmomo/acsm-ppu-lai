@@ -27,9 +27,16 @@ test('operational emulator retains nine manual controls, 250 ms clock and 3 seco
   assert.match(byId.get('cpslai1_synthetic_generator').func, /normal:\{cycle:3000,/);
 });
 
-test('emulator has no dropping Rate Limit and reaches all four operational MQTT outputs', () => {
+test('emulator uses a snapshot publication gate and reaches all four operational MQTT outputs', () => {
   const tabId = byId.get('cpslai1_synthetic_tab').id;
   assert.deepEqual(flow.filter((node) => node.z === tabId && node.type === 'delay'), []);
+  const snapshot = byId.get('cpslai1_synthetic_snapshot');
+  const gate = byId.get('cpslai1_synthetic_publish_gate');
+  assert.ok(gate);
+  assert.match(gate.name, /2000 ms/);
+  assert.match(gate.func, /INTERVAL_MS=2000/);
+  assert.equal(snapshot.wires.slice(0, 3).every((wires) => wires.includes(gate.id)), true);
+  assert.deepEqual(gate.wires, [['cpslai1_operational_contract_adapter']]);
   const adapter = byId.get('cpslai1_operational_contract_adapter');
   assert.deepEqual(adapter.wires.flat(), [
     'cpslai1_synthetic_mqtt_data',

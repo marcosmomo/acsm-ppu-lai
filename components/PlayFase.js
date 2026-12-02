@@ -6,6 +6,7 @@ import { useRouter } from 'next/navigation';
 import { useCPSContext } from '../context/CPSContext';
 import { normalizeCpsId } from '../lib/acsm/config';
 import { buildCpsAnalyticsHref } from '../lib/acsm/analyticsNavigation.mjs';
+import { formatCpsCardTitle } from '../lib/acsm/cpsCardTitle.mjs';
 import {
   getOperationalStateForPresentation,
   getOperationalStatePresentation,
@@ -27,11 +28,11 @@ import {
 } from '../lib/acsm/cpsLai3SyntheticIndicators.mjs';
 import GovernanceApproval from './GovernanceApproval';
 import HCMOperationalControls from './HCMOperationalControls';
+import CpsServicesCatalog from './CpsServicesCatalog';
+import FederatedCpsDiscoveryModal from './FederatedCpsDiscoveryModal';
 
 // ===== Status helpers (EN) =====
 const normalizeStatus = (status) => String(status || '').toLowerCase();
-
-const DATA_SPACE_URL = 'https://dataspace-v2.vercel.app/';
 
 const PLAY_SERVICE_MAPPING = [
   ['GLOBAL OEE', 'globalOEE.current'],
@@ -146,18 +147,6 @@ const formatPercent = (value) => {
 
 const formatSyntheticRatioForBadge = (value) =>
   typeof value === 'number' && Number.isFinite(value) ? value / 100 : null;
-
-const formatProductionCount = (value) => {
-  if (value === null || value === undefined || value === '') return '\u2014';
-  const n = Number(value);
-  return Number.isFinite(n) ? String(Math.trunc(n)) : '\u2014';
-};
-
-const formatCycleTimeMs = (value) => {
-  if (value === null || value === undefined || value === '') return '\u2014';
-  const n = Number(value);
-  return Number.isFinite(n) ? `${(n / 1000).toFixed(3)} s` : '\u2014';
-};
 
 const humanizeOeeLabel = (value) => {
   if (value === null || value === undefined || value === '') return '\u2014';
@@ -379,51 +368,6 @@ const statusExplanation = (status) => {
   };
 };
 
-const normalizeUrl = (url) => {
-  const u = String(url || '').trim();
-  if (!u) return '';
-  if (/^https?:\/\//i.test(u)) return u;
-  return `http://${u}`;
-};
-
-const getDescriptionUrl = (cps) =>
-  normalizeUrl(cps?.endpoints?.description) || normalizeUrl(cps?.dashboardUrl) || '';
-
-const getDataUrl = (cps) =>
-  (() => {
-    const cpsId = normalizeCpsId(cps?.id || cps?.cpsId || cps?.baseTopic || cps?.cps);
-    if (cpsId === 'cpslai2' || cpsId === 'cpslai3') {
-      return `http://localhost:1881/${cpsId}/data`;
-    }
-    return normalizeUrl(cps?.endpoints?.indicators) ||
-      normalizeUrl(cps?.endpoints?.summary) ||
-      normalizeUrl(cps?.apiData) ||
-      '';
-  })();
-
-const getHistoryUrl = (cps) => normalizeUrl(cps?.endpoints?.history) || '';
-const getSyntheticIndicatorUrl = (cps, indicator) => {
-  const cpsId = normalizeCpsId(cps?.id || cps?.cpsId || cps?.baseTopic || cps?.cps);
-  return cpsId === 'cpslai3' && ['oee', 'health'].includes(indicator)
-    ? `http://localhost:1881/cpslai3/synthetic-${indicator}`
-    : '';
-};
-const getHealthUrl = (cps) => getSyntheticIndicatorUrl(cps, 'health') || normalizeUrl(cps?.endpoints?.health) || '';
-
-const getDatasheetUrl = (cps) => {
-  const cpsId = normalizeCpsId(cps?.id || cps?.cpsId || cps?.baseTopic || cps?.cps);
-  return cpsId ? `http://127.0.0.1:1881/api/${cpsId}/datasheet/pdf` : '';
-};
-
-const openExternalUrl = (url, emptyMessage) => {
-  const finalUrl = normalizeUrl(url);
-  if (!finalUrl) {
-    alert(emptyMessage || 'URL not available for this CPS.');
-    return;
-  }
-  window.open(finalUrl, '_blank', 'noopener,noreferrer');
-};
-
 const openSystemAnalyticsPage = (router) => {
   router.push('/analytics-system');
 };
@@ -458,8 +402,6 @@ const PlayFase = () => {
     acsmConfig,
     addedCPS,
     playPhaseCPS,
-    startCPSById,
-    stopCPSById,
     unplugCPS,
     systemAnalytics,
     stableSystemAnalytics,
@@ -489,6 +431,8 @@ const PlayFase = () => {
   });
   const [playApiCopyFeedback, setPlayApiCopyFeedback] = useState('');
   const [telemetryModalCps, setTelemetryModalCps] = useState(null);
+  const [servicesModalCps, setServicesModalCps] = useState(null);
+  const [federatedDiscoveryOpen, setFederatedDiscoveryOpen] = useState(false);
   const [unpluggingCpsId, setUnpluggingCpsId] = useState(null);
   const [unplugError, setUnplugError] = useState('');
   const [unplugSuccess, setUnplugSuccess] = useState('');
@@ -620,15 +564,9 @@ const PlayFase = () => {
     setModalLastUpdate(null);
   };
 
-  const openCpsData = (cps, dataUrl) => {
-    const cpsId = normalizeCpsId(cps?.id || cps?.cpsId || cps?.baseTopic || cps?.cps);
-    const unavailableMessage = cpsId === 'cpslai3'
-      ? 'The CPS-LAI-03 data endpoint could not be opened. Confirm that GET /cpslai3/data is implemented and available in the Node-RED runtime.'
-      : 'No data endpoint is available for this CPS.';
-    openExternalUrl(dataUrl, unavailableMessage);
-  };
-
   const closeTelemetryModal = () => setTelemetryModalCps(null);
+
+  const closeCpsServices = () => setServicesModalCps(null);
 
   const loadPlayApiInspection = async () => {
     setPlayApiInspection((current) => ({ ...current, state: 'loading', error: null }));
@@ -713,7 +651,7 @@ const PlayFase = () => {
                 <strong className="play-executive-value">{formatPercent(playApiState?.globalOEE?.current ?? globalOee.value)}</strong>
               </div>
               <div className="play-executive-metric">
-                <span className="play-executive-label">ACTIVE CPS</span>
+                <span className="play-executive-label" title="CPS whose authoritative lifecycle phase is Play / total managed CPS">CPS IN PLAY / MANAGED</span>
                 <strong className="play-executive-value">
                   {playApiState?.activeCPS?.count ?? activeCpsCount} / {playApiState?.activeCPS?.total ?? registeredCpsCount}
                 </strong>
@@ -727,7 +665,7 @@ const PlayFase = () => {
                 <strong className="play-executive-value">{playApiState ? formatExecutiveText(playApiState.criticalCPS?.cpsId) : executiveSummary.criticalCps}</strong>
               </div>
               <div className="play-executive-metric">
-                <span className="play-executive-label">SYSTEM STATE</span>
+                <span className="play-executive-label" title="Aggregate of reported operational states; this is not physical-activity or connectivity confirmation">REPORTED SYSTEM STATE</span>
                 <strong className="play-executive-value">{playApiState?.systemState ? formatCompactLabel(playApiState.systemState) : executiveSummary.systemState}</strong>
               </div>
             </div>
@@ -779,10 +717,20 @@ const PlayFase = () => {
                   className="play-dashboard-btn"
                   title="Inspect GET /api/acsm/play"
                 >
-                  Play API
+                  Play Services
+                </button>
+                <button
+                  onClick={() => setFederatedDiscoveryOpen(true)}
+                  className="play-dashboard-btn"
+                  title="Search federated CPS in the IFSC Data Space"
+                >
+                  Discovery Data
                 </button>
               </div>
             </div>
+            <p className="play-executive-semantics">
+              Lifecycle membership and reported operational state are shown separately. Neither value alone confirms broker connectivity or physical activity.
+            </p>
           </div>
         </div>
 
@@ -797,8 +745,6 @@ const PlayFase = () => {
             visibleCPS.map((cps) => {
               const features = Array.isArray(cps.funcionalidades) ? cps.funcionalidades : [];
 
-              const descriptionUrl = getDescriptionUrl(cps);
-              const dataUrl = getDataUrl(cps);
               const usesLocalTelemetryModal = shouldUseLocalTelemetryModal(cps);
               const normalizedCpsId = normalizeCpsId(cps?.id || cps?.cpsId || cps?.topic);
               const analyticsHref = buildCpsAnalyticsHref(cps);
@@ -827,18 +773,11 @@ const PlayFase = () => {
                 : isCpsLai3
                   ? cpsLai3Mode?.operationMode || 'INIT'
                   : humanizeOperationMode(cps?.operationalData?.operationMode);
-              const historyUrl = getHistoryUrl(cps);
-              const oeeUrl = getSyntheticIndicatorUrl(cps, 'oee');
-              const healthUrl = getHealthUrl(cps);
-              const datasheetUrl = getDatasheetUrl(cps);
-
               const canonicalOperationalState =
                 getCanonicalOperationalState?.(cps) || cps.globalState?.state || cps.status || null;
               const normalizedCpsStatus = String(canonicalOperationalState || '').toLowerCase().trim();
 
               const isStopped = ['parado', 'stopped', 'stop', 'paused'].includes(normalizedCpsStatus);
-              const isRunning = ['rodando', 'running', 'active'].includes(normalizedCpsStatus);
-
               const globalStateValue = getOperationalStateForPresentation(
                 cps,
                 canonicalOperationalState,
@@ -874,8 +813,6 @@ const PlayFase = () => {
               const syntheticOeeHeld = syntheticOeePayload?.calculationState === 'HELD_LAST_VALUE';
               const syntheticOeeAvailable = syntheticOeeComputed || syntheticOeeHeld;
               const syntheticHealthComputed = syntheticHealthPayload?.calculationState === 'SYNTHETIC';
-              const syntheticOeeReason = syntheticOeePayload?.reason ||
-                (!syntheticOeeFresh ? 'NO_CURRENT_SYNTHETIC_OEE_SAMPLE' : null);
               const syntheticHealthReason = syntheticHealthPayload?.reason ||
                 (!syntheticHealthFresh ? 'NO_CURRENT_SYNTHETIC_HEALTH_SAMPLE' : null);
 
@@ -936,387 +873,65 @@ const PlayFase = () => {
               const oeeWhen = formatDateTime(usesSyntheticIndicators
                 ? syntheticOeePayload?.calculatedAt || syntheticOeeRecord?.receivedAt
                 : cps.oee?.lastUpdate || operationalAnalytics?.timestamp || operationalAnalytics?.ts);
-              const oeeTitle = usesSyntheticIndicators
-                ? syntheticOeeHeld ? 'Último OEE — cálculo pausado' : 'Experimental OEE'
-                : 'Local OEE';
               const isCpsLai1 = [cps?.id, cps?.cpsId, cps?.topic, cps?.baseTopic]
                 .some((candidate) => normalizeCpsId(candidate) === 'cpslai1');
-              const production = isCpsLai1
-                ? cps?.production || operationalAnalytics?.production || null
-                : null;
-              const governanceStatus = String(
-                cps?.governanceStatus || cps?.governanceProfile?.status || 'NOT_DEFINED'
-              );
-              const governanceApproved = governanceStatus === 'APPROVED';
-
+              const cardTitle = formatCpsCardTitle({ cpsId: normalizedCpsId, name: cps.nome });
               return (
                 <li
                   key={cps.id}
                   className={operationalStateCardClass(globalStateValue, cps.id)}
                 >
                   <div className="cps-header">
-                    <span className="cps-name">
-                      {cps.nome} — <strong className="operational-state-value">{globalStateText}</strong></span>
+                    <div className="play-cps-identity">
+                      <span className="play-cps-eyebrow">{cps.id || normalizedCpsId}</span>
+                      <span className="cps-name">{cardTitle}</span>
+                    </div>
 
-                    <span className={`governance-status governance-status-${governanceStatus.toLowerCase()}`}>
-                      {governanceStatus.replace(/_/g, ' ')}
-                    </span>
+                    <div className="play-cps-header-statuses">
+                      <span className={`play-cps-state ${globalStateBadgeCls}`}>{globalStateText}</span>
+                    </div>
 
-                    <div className="action-buttons">
-                      <a
-                        href={datasheetUrl || undefined}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="desc-btn"
-                        title={
-                          datasheetUrl
-                            ? `Open datasheet PDF for ${cps.nome}`
-                            : 'Datasheet PDF not available'
-                        }
-                        aria-disabled={!datasheetUrl}
+                    <div className="action-buttons play-primary-actions" aria-label={`Primary actions for ${cps.nome}`}>
+                      <Link
+                        href={analyticsHref}
+                        className="restart-btn play-primary-action play-card-action-type"
+                        title={`Open analytics page for ${cps.nome}`}
                       >
-                        Datasheet PDF
-                      </a>
+                        Analytics
+                      </Link>
 
-                      {isCpsLai1 ? (
-                        <HCMOperationalControls
-                          cpsId="cpslai1"
-                          buttonLabel="HCM / Human Decision"
-                          buttonClassName="desc-btn"
-                          modal
-                        />
-                      ) : null}
+                      <HCMOperationalControls
+                        cpsId={normalizedCpsId}
+                        buttonLabel="HCM / Human Decision"
+                        buttonClassName="restart-btn play-primary-action play-card-action-type"
+                        modal
+                      />
 
-                      {isRunning && (
-                        <>
-                          <button
-                            onClick={() => stopCPSById(cps.id)}
-                            className="stop-btn"
-                            title="Pause monitoring (CPS keeps running)"
-                          >
-                            Stop
-                          </button>
+                      <button
+                        type="button"
+                        className="restart-btn play-primary-action play-card-action-type"
+                        onClick={() => setServicesModalCps(cps)}
+                        title={`Open services available for ${cps.nome}`}
+                      >
+                        CPS Services
+                      </button>
 
-                          {isCpsLai3 && (
-                            <button
-                              onClick={() => openExternalUrl(oeeUrl, 'Synthetic OEE endpoint is not available.')}
-                              className="desc-btn"
-                              title={`Open CPS-LAI-03 synthetic OEE endpoint: ${oeeUrl}`}
-                            >
-                              OEE API
-                            </button>
-                          )}
-
-                          <button
-                            onClick={() =>
-                              openExternalUrl(
-                                descriptionUrl,
-                                'No DescriptionEndpoint or DashboardURL found in the AAS.'
-                              )
-                            }
-                            className="desc-btn"
-                            title={
-                              descriptionUrl
-                                ? `Open CPS description: ${descriptionUrl}`
-                                : 'Description endpoint not available'
-                            }
-                            disabled={!descriptionUrl}
-                          >
-                            Description
-                          </button>
-
-                          <button
-                            onClick={() => openCpsData(cps, dataUrl)}
-                            className="desc-btn"
-                            title={
-                              dataUrl
-                                ? `Open CPS data endpoint in a new tab: ${dataUrl}`
-                                : 'Data endpoint not available'
-                            }
-                            disabled={!usesLocalTelemetryModal && !dataUrl}
-                          >
-                            Data
-                          </button>
-
-                          <button
-                            onClick={() =>
-                              openExternalUrl(
-                                historyUrl,
-                                'No HistoryEndpoint found in the AAS.'
-                              )
-                            }
-                            className="desc-btn"
-                            title={
-                              historyUrl
-                                ? `Open CPS history endpoint: ${historyUrl}`
-                                : 'History endpoint not available'
-                            }
-                            disabled={!historyUrl}
-                          >
-                            History
-                          </button>
-
-                          <button
-                            onClick={() =>
-                              openExternalUrl(
-                                healthUrl,
-                                'No HealthEndpoint found in the AAS.'
-                              )
-                            }
-                            className="desc-btn"
-                            title={
-                              healthUrl
-                                ? `Open CPS health endpoint: ${healthUrl}`
-                                : 'Health endpoint not available'
-                            }
-                            disabled={!healthUrl}
-                          >
-                            {isCpsLai3 ? 'Synthetic Health API' : 'Health API'}
-                          </button>
-
-                          <Link
-                            href={analyticsHref}
-                            className="desc-btn"
-                            title={`Open analytics page for ${cps.nome}`}
-                          >
-                            Analytics
-                          </Link>
-
-                          <button
-                            onClick={() =>
-                              openExternalUrl(DATA_SPACE_URL, 'Data Space URL not available.')
-                            }
-                            className="desc-btn"
-                            title="Open CPS Data Space"
-                          >
-                            Data Space
-                          </button>
-                        </>
-                      )}
-
-                      {isStopped && (
-                        <>
-                          <button
-                            onClick={() => startCPSById(cps.id)}
-                            className="restart-btn"
-                            title={
-                              governanceApproved
-                                ? 'Resume monitoring'
-                                : 'Restart blocked until governance is approved'
-                            }
-                            disabled={!governanceApproved}
-                          >
-                            Restart
-                          </button>
-
-                          {isCpsLai3 && (
-                            <button
-                              onClick={() => openExternalUrl(oeeUrl, 'Synthetic OEE endpoint is not available.')}
-                              className="desc-btn"
-                              title={`Open CPS-LAI-03 synthetic OEE endpoint: ${oeeUrl}`}
-                            >
-                              OEE API
-                            </button>
-                          )}
-
-                          <button
-                            onClick={() =>
-                              openExternalUrl(
-                                descriptionUrl,
-                                'No DescriptionEndpoint or DashboardURL found in the AAS.'
-                              )
-                            }
-                            className="desc-btn"
-                            title={
-                              descriptionUrl
-                                ? `Open CPS description: ${descriptionUrl}`
-                                : 'Description endpoint not available'
-                            }
-                            disabled={!descriptionUrl}
-                          >
-                            Description
-                          </button>
-
-                          <button
-                            onClick={() => openCpsData(cps, dataUrl)}
-                            className="desc-btn"
-                            title={
-                              dataUrl
-                                ? `Open CPS data endpoint in a new tab: ${dataUrl}`
-                                : 'Data endpoint not available'
-                            }
-                            disabled={!usesLocalTelemetryModal && !dataUrl}
-                          >
-                            Data
-                          </button>
-
-                          <button
-                            onClick={() =>
-                              openExternalUrl(
-                                historyUrl,
-                                'No HistoryEndpoint found in the AAS.'
-                              )
-                            }
-                            className="desc-btn"
-                            title={
-                              historyUrl
-                                ? `Open CPS history endpoint: ${historyUrl}`
-                                : 'History endpoint not available'
-                            }
-                            disabled={!historyUrl}
-                          >
-                            History
-                          </button>
-
-                          <button
-                            onClick={() =>
-                              openExternalUrl(
-                                healthUrl,
-                                'No HealthEndpoint found in the AAS.'
-                              )
-                            }
-                            className="desc-btn"
-                            title={
-                              healthUrl
-                                ? `Open CPS health endpoint: ${healthUrl}`
-                                : 'Health endpoint not available'
-                            }
-                            disabled={!healthUrl}
-                          >
-                            {isCpsLai3 ? 'Synthetic Health API' : 'Health API'}
-                          </button>
-
-                          <Link
-                            href={analyticsHref}
-                            className="desc-btn"
-                            title={`Open analytics page for ${cps.nome}`}
-                          >
-                            Analytics
-                          </Link>
-
-                          <button
-                            onClick={() =>
-                              openExternalUrl(DATA_SPACE_URL, 'Data Space URL not available.')
-                            }
-                            className="desc-btn"
-                            title="Open CPS Data Space"
-                          >
-                            Data Space
-                          </button>
-
-                          <button
-                            className="exit-btn"
-                            title="Remove CPS from Play Phase"
-                            onClick={() => handleExit(cps)}
-                            disabled={unpluggingCpsId === cps?.id}
-                          >
-                            {unpluggingCpsId === cps?.id ? 'Unplugging…' : 'Unplug'}
-                          </button>
-                        </>
-                      )}
-
-                      {!isRunning && !isStopped && (
-                        <>
-                          <button
-                            onClick={() =>
-                              openExternalUrl(
-                                descriptionUrl,
-                                'No DescriptionEndpoint or DashboardURL found in the AAS.'
-                              )
-                            }
-                            className="desc-btn"
-                            title={
-                              descriptionUrl
-                                ? `Open CPS description: ${descriptionUrl}`
-                                : 'Description endpoint not available'
-                            }
-                            disabled={!descriptionUrl}
-                          >
-                            Description
-                          </button>
-
-                          <button
-                            onClick={() => openCpsData(cps, dataUrl)}
-                            className="desc-btn"
-                            title={
-                              dataUrl
-                                ? `Open CPS data endpoint in a new tab: ${dataUrl}`
-                                : 'Data endpoint not available'
-                            }
-                            disabled={!usesLocalTelemetryModal && !dataUrl}
-                          >
-                            Data
-                          </button>
-
-                          {isCpsLai3 && (
-                            <button
-                              onClick={() => openExternalUrl(oeeUrl, 'Synthetic OEE endpoint is not available.')}
-                              className="desc-btn"
-                              title={`Open CPS-LAI-03 synthetic OEE endpoint: ${oeeUrl}`}
-                            >
-                              OEE API
-                            </button>
-                          )}
-
-                          <button
-                            onClick={() =>
-                              openExternalUrl(
-                                historyUrl,
-                                'No HistoryEndpoint found in the AAS.'
-                              )
-                            }
-                            className="desc-btn"
-                            title={
-                              historyUrl
-                                ? `Open CPS history endpoint: ${historyUrl}`
-                                : 'History endpoint not available'
-                            }
-                            disabled={!historyUrl}
-                          >
-                            History
-                          </button>
-
-                          <button
-                            onClick={() =>
-                              openExternalUrl(
-                                healthUrl,
-                                'No HealthEndpoint found in the AAS.'
-                              )
-                            }
-                            className="desc-btn"
-                            title={
-                              healthUrl
-                                ? `Open CPS health endpoint: ${healthUrl}`
-                                : 'Health endpoint not available'
-                            }
-                            disabled={!healthUrl}
-                          >
-                            {isCpsLai3 ? 'Synthetic Health API' : 'Health API'}
-                          </button>
-
-                          <Link
-                            href={analyticsHref}
-                            className="desc-btn"
-                            title={`Open analytics page for ${cps.nome}`}
-                          >
-                            Analytics
-                          </Link>
-
-                          <button
-                            onClick={() =>
-                              openExternalUrl(DATA_SPACE_URL, 'Data Space URL not available.')
-                            }
-                            className="desc-btn"
-                            title="Open CPS Data Space"
-                          >
-                            Data Space
-                          </button>
-                        </>
-                      )}
+                      <button
+                        className="restart-btn play-primary-action play-primary-action-unplug ppu-action-button ppu-action-unplug play-card-action-type"
+                        title={isStopped ? 'Remove CPS from Play Phase' : 'Unplug is available only while the CPS is stopped'}
+                        onClick={() => handleExit(cps)}
+                        disabled={!isStopped || unpluggingCpsId === cps?.id}
+                      >
+                        {unpluggingCpsId === cps?.id ? 'Unplugging…' : 'Unplug'}
+                      </button>
                     </div>
                   </div>
 
-                  <div className="single-feature-card" style={{ marginBottom: 12 }}>
+                  <section className="play-operational-monitoring" aria-label={`Operational monitoring for ${cps.nome}`}>
+                    <h4>Operational monitoring</h4>
+                  </section>
+
+                  <div className="single-feature-card play-cps-indicator play-cps-state-indicator" style={{ marginBottom: 12 }}>
                     <div className="single-feature-row" style={{ marginBottom: 0 }}>
                       <div className="single-feature-title">
                         Operational State: <strong className="operational-state-value">{globalStateText}</strong>
@@ -1335,7 +950,7 @@ const PlayFase = () => {
                   </div>
 
                   {(isCpsLai1 || usesLocalTelemetryModal || isCpsLai3) && (
-                    <div className="single-feature-card" style={{ marginBottom: 12 }}>
+                    <div className="single-feature-card play-cps-indicator play-cps-mode-indicator" style={{ marginBottom: 12 }}>
                       <div className="single-feature-row" style={{ marginBottom: 0 }}>
                         <div className="single-feature-title">
                           Operation Mode: <strong>{operationModeText}</strong>
@@ -1356,7 +971,7 @@ const PlayFase = () => {
                     </div>
                   )}
 
-                  <div className="single-feature-card" style={{ marginBottom: 12 }}>
+                  <div className="single-feature-card play-cps-indicator play-cps-health-indicator" style={{ marginBottom: 12 }}>
                     <div className="single-feature-row" style={{ marginBottom: 0 }}>
                       <div className="single-feature-title">
                         Health Indicator: <strong title={healthUsesSynthetic ? syntheticHealthReason || syntheticHealthPayload?.evidenceStatus : undefined}>{healthIndicatorValue}</strong>
@@ -1380,10 +995,10 @@ const PlayFase = () => {
                     </div>
                   </div>
 
-                  <div className="single-feature-card" style={{ marginBottom: 12 }}>
+                  <div className="single-feature-card play-cps-oee-panel" style={{ marginBottom: 12 }}>
                     <div className="single-feature-row" style={{ marginBottom: 8 }}>
                       <div className="single-feature-title">
-                        {oeeTitle}: <strong title={usesSyntheticIndicators ? syntheticOeeReason || syntheticOeePayload?.evidenceStatus : undefined}>{usesSyntheticIndicators ? formatSyntheticPercent(oeeValue) : formatPercent(oeeValue)}</strong>
+                        Local OEE: <strong>{usesSyntheticIndicators ? formatSyntheticPercent(oeeValue) : formatPercent(oeeValue)}</strong>
                       </div>
 
                       <div className="single-feature-status">
@@ -1391,21 +1006,9 @@ const PlayFase = () => {
                       </div>
 
                       <div className="single-feature-meta">
-                        {usesSyntheticIndicators && <div className="single-feature-time"><span> Synthetic</span></div>}
                         <div className="single-feature-time">
                           Last OEE update: <span>{oeeWhen}</span>
                         </div>
-                        {usesSyntheticIndicators && (
-                          <div className="single-feature-time">
-                            Calculation: <span>{syntheticOeePayload?.calculationState || 'NOT_COMPUTED'}</span>
-                            {syntheticOeePayload?.metricSessionId ? <> · Session: <span>{syntheticOeePayload.metricSessionId}</span></> : null}
-                          </div>
-                        )}
-                        {usesSyntheticIndicators && !syntheticOeeComputed && (
-                          <div className="single-feature-time" title={syntheticOeePayload?.evidenceStatus || 'No current synthetic OEE sample'}>
-                            Reason: <span>{syntheticOeeReason}</span>
-                          </div>
-                        )}
                       </div>
                     </div>
 
@@ -1423,45 +1026,9 @@ const PlayFase = () => {
                       </div>
                     </div>
 
-                    {isCpsLai1 && (
-                      <div style={{ marginTop: 12, paddingTop: 12, borderTop: '1px solid #e2e8f0' }}>
-                        <div className="single-feature-title" style={{ marginBottom: 8 }}>
-                          <strong>Production Metrics</strong>
-                        </div>
-                        <div
-                          style={{
-                            display: 'grid',
-                            gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))',
-                            gap: 8,
-                          }}
-                        >
-                          <div className="single-feature-title">
-                            Total Count:{' '}
-                            <strong>{formatProductionCount(production?.totalCount)}</strong>
-                          </div>
-                          <div className="single-feature-title">
-                            Completed Cycles:{' '}
-                            <strong>{formatProductionCount(production?.completedCycles)}</strong>
-                          </div>
-                          <div className="single-feature-title">
-                            Incomplete Cycles:{' '}
-                            <strong>{formatProductionCount(production?.incompleteCycles)}</strong>
-                          </div>
-                          <div className="single-feature-title">
-                            Last Cycle Time:{' '}
-                            <strong>{formatCycleTimeMs(production?.lastCycleTimeMs)}</strong>
-                          </div>
-                          <div className="single-feature-title">
-                            Average Cycle Time:{' '}
-                            <strong>{formatCycleTimeMs(production?.averageCycleTimeMs)}</strong>
-                          </div>
-                        </div>
-                      </div>
-                    )}
-
                   </div>
 
-                  <div className="single-feature-card">
+                  <div className="single-feature-card play-cps-operation-panel">
                     {features.length > 0 ? (
                       features.map((feat) => {
                         const statusText = globalStateText;
@@ -1476,11 +1043,9 @@ const PlayFase = () => {
                           <div
                             key={feat.key}
                             className="single-feature-row operation-feature-row"
-                            style={{ marginBottom: 10 }}
+                            style={{ marginBottom: 0 }}
                           >
-                            <div className="single-feature-title">
-                              Operation: <strong className="operational-state-value">{statusText}</strong>
-                            </div>
+                            <div className="single-feature-title"><strong>Operation</strong></div>
 
                             <div className="single-feature-status">
                               <span className={badgeCls}>{statusText}</span>
@@ -1505,10 +1070,8 @@ const PlayFase = () => {
                         );
                       })
                     ) : (
-                      <div className="single-feature-row operation-feature-row" style={{ marginBottom: 10 }}>
-                        <div className="single-feature-title">
-                          Operation: <strong>{cps?.nome || 'Primary Operation'}</strong>
-                        </div>
+                      <div className="single-feature-row operation-feature-row" style={{ marginBottom: 0 }}>
+                        <div className="single-feature-title"><strong>Operation</strong></div>
 
                         <div className="single-feature-status">
                           <span className={globalStateBadgeCls}>{globalStateText}</span>
@@ -1710,10 +1273,22 @@ const PlayFase = () => {
         </div>
       )}
 
+      <CpsServicesCatalog
+        cps={servicesModalCps}
+        telemetry={telemetryData?.[normalizeCpsId(servicesModalCps?.id || servicesModalCps?.cpsId)] || null}
+        open={Boolean(servicesModalCps)}
+        onClose={closeCpsServices}
+      />
+
+      <FederatedCpsDiscoveryModal
+        open={federatedDiscoveryOpen}
+        onClose={() => setFederatedDiscoveryOpen(false)}
+      />
+
       {playApiModalOpen && (
         <div className="modal-overlay" role="presentation" onClick={closePlayApiModal}>
           <div
-            className="modal play-api-modal"
+            className="modal play-api-modal play-services-api-modal"
             role="dialog"
             aria-modal="true"
             aria-labelledby="play-api-modal-title"
@@ -1750,8 +1325,8 @@ const PlayFase = () => {
             )}
 
             {playApiInspection.state === 'success' && (
-              <>
-                <section className="play-api-service-mapping" aria-labelledby="play-api-service-mapping-title">
+              <div className="play-services-api-content">
+                <section className="play-api-service-mapping play-services-api-mapping" aria-labelledby="play-api-service-mapping-title">
                   <h4 id="play-api-service-mapping-title">Service Mapping</h4>
                   <div className="play-api-mapping-grid">
                     <div className="play-api-mapping-heading">Play Service</div>
@@ -1764,8 +1339,8 @@ const PlayFase = () => {
                     ))}
                   </div>
                 </section>
-                <pre className="play-api-json">{JSON.stringify(playApiInspection.data, null, 2)}</pre>
-              </>
+                <pre className="play-api-json play-services-api-json">{JSON.stringify(playApiInspection.data, null, 2)}</pre>
+              </div>
             )}
 
             <div className="modal-footer play-api-modal-footer">

@@ -1,9 +1,9 @@
-import { listEpisodes } from '../../../../../services/memory/cognitiveEpisodicMemoryService';
+import { getHcmFacade } from '../../../../../lib/acsm/hcmFacade.mjs';
 import { jsonError, jsonOk } from '../../_response';
 
 export async function GET() {
   try {
-    return jsonOk({ episodes: listEpisodes({ status: 'open' }) });
+    return jsonOk({ episodes: await getHcmFacade().listEpisodes({ status: 'open' }) });
   } catch (error) {
     return jsonError(error);
   }

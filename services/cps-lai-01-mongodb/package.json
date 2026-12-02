@@ -1,0 +1,33 @@
+{
+  "name": "cpslai1-mongodb-persistence",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Inactive-by-default MongoDB persistence foundation for CPS-LAI-01",
+  "scripts": {
+    "init": "node src/index.js",
+    "init:system-db": "node src/system-db-bootstrap.js",
+    "start:ingestion": "node src/consumer-main.js",
+    "start:cognitive-ingestion": "node src/cognitive-consumer-main.js",
+    "start:ppu-ingestion": "node src/ppu-consumer-main.js",
+    "start:hcm-persistence": "node src/hcm-sync-main.js",
+    "start:query-api": "node src/query-api-main.js",
+    "test:query-api": "node --test ../cps-lai-mongodb-common/test/query-api.test.mjs test/sidecar-facade.test.mjs",
+    "test": "node --test test/*.test.mjs",
+    "test:ingestion": "node --test test/operational-ingestion.test.mjs",
+    "test:cognitive": "node --test test/cognitive-ingestion.test.mjs",
+    "test:ppu": "node --test test/ppu-ingestion.test.mjs",
+    "test:hcm": "node --test test/hcm-ingestion.test.mjs",
+    "lint": "eslint src test"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "mongodb": "^7.0.0",
+    "mqtt": "^5.14.1"
+  },
+  "devDependencies": {
+    "mqtt-packet": "^9.0.2"
+  }
+}

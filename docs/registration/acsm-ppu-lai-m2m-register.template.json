@@ -1,0 +1,24 @@
+{
+  "name": "ACSM-PPU-LAI",
+  "baseUrl": "http://127.0.0.1:3110",
+  "sidecarEndpoint": "${SIDECAR_ENDPOINT_APPROVED}",
+  "organization": "${DATASPACE_ORGANIZATION}",
+  "equipmentSlug": "acsm-ppu-lai",
+  "assetType": "ManufacturingLifecycleManagementSystem",
+  "capabilities": [
+    "SystemOperationalState",
+    "OperationalGovernance",
+    "HumanCentricManufacturing",
+    "SystemAnalytics"
+  ],
+  "federation": {
+    "create": {
+      "name": "${FEDERATION_NAME}",
+      "type": "${FEDERATION_TYPE}"
+    }
+  },
+  "governance": {
+    "accessTokenTtlMinutes": 15,
+    "requiresManualApproval": false
+  }
+}

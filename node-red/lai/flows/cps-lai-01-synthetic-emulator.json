@@ -292,18 +292,33 @@
     "wires": [
       [
         "cpslai1_synthetic_debug_data",
-        "cpslai1_operational_contract_adapter"
+        "cpslai1_synthetic_publish_gate"
       ],
       [
         "cpslai1_synthetic_debug_status",
-        "cpslai1_operational_contract_adapter"
+        "cpslai1_synthetic_publish_gate"
       ],
       [
         "cpslai1_synthetic_debug_oee",
-        "cpslai1_operational_contract_adapter"
+        "cpslai1_synthetic_publish_gate"
       ],
       [
         "cpslai1_synthetic_debug_events"
+      ]
+    ]
+  },
+  {
+    "id": "cpslai1_synthetic_publish_gate",
+    "type": "function",
+    "z": "cpslai1_synthetic_tab",
+    "name": "Publish snapshot gate — 2000 ms + critical transitions",
+    "outputs": 1,
+    "func": "const INTERVAL_MS=2000; let payload; try{payload=typeof msg.payload==='string'?JSON.parse(msg.payload):msg.payload;}catch{return null;} if(!payload||typeof payload!=='object')return null; const suffix=String(msg.topic||'').split('/').pop(), timestamp=String(payload.timestamp||''), now=Date.parse(timestamp); if(!Number.isFinite(now))return null; const lastPublished=Number(flow.get('cpslai1_synthetic_last_snapshot_ms')); const allowedTimestamp=flow.get('cpslai1_synthetic_publish_allowed_timestamp'); if(timestamp===allowedTimestamp)return msg; if(suffix==='data'){flow.set('cpslai1_synthetic_publish_pending_data',msg);return null;} if(suffix!=='status')return null; const pendingData=flow.get('cpslai1_synthetic_publish_pending_data'); let dataPayload=null; try{dataPayload=typeof pendingData?.payload==='string'?JSON.parse(pendingData.payload):pendingData?.payload;}catch{dataPayload=null;} const alarm=dataPayload?.data?.AlarmSignal===true, previousAlarm=flow.get('cpslai1_synthetic_publish_alarm'); const signature=[payload.scenario,payload.lifecyclePhase,payload.operationMode,payload.operationalState,payload.communication?.dataFresh===true].join('|'); const previousSignature=flow.get('cpslai1_synthetic_publish_signature'); const due=!Number.isFinite(lastPublished)||lastPublished<=0||now-lastPublished>=INTERVAL_MS; const critical=previousSignature!==undefined&&previousSignature!==signature||previousAlarm!==undefined&&previousAlarm!==alarm; if(!due&&!critical){flow.set('cpslai1_synthetic_publish_allowed_timestamp',null);return null;} flow.set('cpslai1_synthetic_last_snapshot_ms',now);flow.set('cpslai1_synthetic_publish_allowed_timestamp',timestamp);flow.set('cpslai1_synthetic_publish_signature',signature);flow.set('cpslai1_synthetic_publish_alarm',alarm);flow.set('cpslai1_synthetic_publish_pending_data',null);return pendingData?[[pendingData,msg]]:msg;",
+    "x": 1240,
+    "y": 700,
+    "wires": [
+      [
+        "cpslai1_operational_contract_adapter"
       ]
     ]
   },

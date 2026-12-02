@@ -6,11 +6,13 @@ const positiveInt = (value, fallback) => {
 export function loadConfig(env = process.env) {
   return Object.freeze({
     cpsId: env.CPS_ID || 'cpslai1',
-    mqttUrl: env.MQTT_URL || '',
+    mqttUrl: env.MQTT_URL || env.CPSLAI1_MQTT_URL || 'mqtt://127.0.0.1:1885',
     mqttClientId: env.MQTT_CLIENT_ID || 'cpslai1-persistence',
     mqttUsername: env.MQTT_USERNAME || undefined,
     mqttPassword: env.MQTT_PASSWORD || undefined,
-    mysqlUrl: env.MYSQL_URL || '',
+    mongoUri: env.MONGODB_URI || 'mongodb://127.0.0.1:27017',
+    mongoDatabase: env.MONGODB_DATABASE || 'cpslai1_db',
+    mongoAppName: env.MONGODB_APP_NAME || 'cpslai1-persistence',
     spoolPath: env.PERSISTENCE_SPOOL_PATH || './var/pending.jsonl',
     deadLetterPath: env.PERSISTENCE_DEAD_LETTER_PATH || './var/rejected.jsonl',
     sessionExpirySeconds: positiveInt(env.MQTT_SESSION_EXPIRY_SECONDS, 86400),
@@ -24,12 +26,12 @@ export function loadConfig(env = process.env) {
 }
 
 export function validateRuntimeConfig(config) {
-  const missing = ['mqttUrl', 'mysqlUrl'].filter((key) => !config[key]);
+  const missing = ['mqttUrl', 'mongoUri', 'mongoDatabase'].filter((key) => !config[key]);
   if (missing.length) throw new Error(`Missing required configuration: ${missing.join(', ')}`);
   if (config.cpsId !== 'cpslai1') throw new Error('This service may only own cpslai1 data.');
-  let database;
-  try { database = new URL(config.mysqlUrl).pathname.replace(/^\//, ''); }
-  catch { throw new Error('MYSQL_URL must be a valid URL targeting acsm_cpslai1.'); }
-  if (database !== 'acsm_cpslai1') throw new Error('MYSQL_URL must target acsm_cpslai1; central or other CPS databases are forbidden.');
+  let mongo;
+  try { mongo = new URL(config.mongoUri); } catch { throw new Error('MONGODB_URI must be a valid MongoDB URL.'); }
+  if (!['mongodb:', 'mongodb+srv:'].includes(mongo.protocol)) throw new Error('MONGODB_URI must use mongodb or mongodb+srv.');
+  if (config.mongoDatabase !== 'cpslai1_db') throw new Error('This service may only write to cpslai1_db.');
   return config;
 }

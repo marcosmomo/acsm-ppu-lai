@@ -23,6 +23,7 @@ import {
   ensureGovernanceProfile,
   getGovernanceProfile,
   rejectGovernanceProfile,
+  updateGovernanceProfile,
 } from '../services/governance/governanceStore.js';
 import {
   getPlugState,
@@ -44,14 +45,18 @@ const plugStateFor = (...cpsIds) => ({
     cps: { cpsId, lifecyclePhase: 'plug' },
     aas: { id: `urn:test:${cpsId}:aas`, idShort: `${cpsId.toUpperCase()}_AAS` },
     interfaces: { baseTopic: cpsId },
+    governance: {
+      activeProfile: getActiveGovernanceProfile(cpsId),
+      consistency: getActiveGovernanceProfile(cpsId) ? 'CONSISTENT' : 'NO_ACTIVE_CYCLE',
+    },
   })),
 });
 
 for (const [cpsId, template, action] of cpsCases) {
-  test(`${cpsId}: Plug creates one idempotent pending profile and approval gates Play`, () => {
+  test(`${cpsId}: Plug creates one idempotent pending profile and approval gates Play`, async () => {
     process.env.GOVERNANCE_STORE_PATH = storeFile(cpsId);
-    const first = createGovernanceProfileForPlug(cpsId, { id: cpsId });
-    const repeated = createGovernanceProfileForPlug(cpsId, { id: cpsId });
+    const first = await createGovernanceProfileForPlug(cpsId, { id: cpsId }, { plugEventId: `${cpsId}-first` });
+    const repeated = await createGovernanceProfileForPlug(cpsId, { id: cpsId }, { plugEventId: `${cpsId}-first` });
 
     assert.equal(first.created, true);
     assert.equal(first.profile.status, GOVERNANCE_STATUS.PENDING_APPROVAL);
@@ -64,6 +69,28 @@ for (const [cpsId, template, action] of cpsCases) {
     assert.equal(repeated.profile.profileId, first.profile.profileId);
     assert.equal(repeated.profile.profileVersion, 1);
 
+    const saved = updateGovernanceProfile(
+      cpsId,
+      {
+        governableActions: [{
+          action,
+          autonomousLimit: 2,
+          humanApprovalLimit: 5,
+        }],
+      },
+      'test-operator',
+      {
+        profileId: first.profile.profileId,
+        plugCycleId: first.profile.plugCycleId,
+        plugEventId: first.profile.plugEventId || null,
+      }
+    ).profile;
+    assert.equal(saved.status, GOVERNANCE_STATUS.PENDING_APPROVAL);
+    assert.equal(saved.profileId, first.profile.profileId);
+    assert.equal(saved.plugCycleId, first.profile.plugCycleId);
+    assert.equal(saved.policies.governableActions[0].autonomousLimit, 2);
+    assert.equal(saved.policies.governableActions[0].humanApprovalLimit, 5);
+
     const pendingGate = evaluateLifecyclePlayGate({
       cpsId,
       profile: first.profile,
@@ -74,7 +101,7 @@ for (const [cpsId, template, action] of cpsCases) {
     assert.equal(pendingGate.reason, 'GOVERNANCE_APPROVAL_REQUIRED');
     assert.equal(pendingGate.governanceStatus, GOVERNANCE_STATUS.PENDING_APPROVAL);
 
-    const approved = approveGovernanceProfile(cpsId, 'test-operator').profile;
+    const approved = (await approveGovernanceProfile(cpsId, 'test-operator')).profile;
     assert.equal(approved.status, GOVERNANCE_STATUS.APPROVED);
     assert.equal(approved.approvedBy, 'test-operator');
     assert.ok(approved.approvedAt);
@@ -99,8 +126,8 @@ for (const [cpsId, template, action] of cpsCases) {
     assert.equal(closedLookup.activeProfile, null);
     assert.equal(closedLookup.history.at(-1).profileId, approved.profileId);
 
-    const nextPlug = createGovernanceProfileForPlug(cpsId, { id: cpsId });
-    const repeatedNextPlug = createGovernanceProfileForPlug(cpsId, { id: cpsId });
+    const nextPlug = await createGovernanceProfileForPlug(cpsId, { id: cpsId }, { plugEventId: `${cpsId}-second` });
+    const repeatedNextPlug = await createGovernanceProfileForPlug(cpsId, { id: cpsId }, { plugEventId: `${cpsId}-second` });
     assert.equal(nextPlug.created, true);
     assert.equal(nextPlug.newPlugCycle, true);
     assert.equal(nextPlug.profile.profileVersion, 2);
@@ -115,7 +142,7 @@ for (const [cpsId, template, action] of cpsCases) {
     assert.equal(repeatedNextPlug.profiles[0].profileId, approved.profileId);
     assert.equal(repeatedNextPlug.profiles[0].status, GOVERNANCE_STATUS.APPROVED);
 
-    const denied = rejectGovernanceProfile(cpsId, 'test-operator').profile;
+    const denied = (await rejectGovernanceProfile(cpsId, 'test-operator')).profile;
     assert.equal(denied.status, GOVERNANCE_STATUS.DENIED);
     const deniedGate = evaluateLifecyclePlayGate({
       cpsId,
@@ -134,10 +161,10 @@ for (const [cpsId, template, action] of cpsCases) {
   });
 }
 
-test('approval is isolated per CPS', () => {
+test('approval is isolated per CPS', async () => {
   process.env.GOVERNANCE_STORE_PATH = storeFile('isolation');
-  for (const [cpsId] of cpsCases) createGovernanceProfileForPlug(cpsId, { id: cpsId });
-  approveGovernanceProfile('cpslai1', 'operator-a');
+  for (const [cpsId] of cpsCases) await createGovernanceProfileForPlug(cpsId, { id: cpsId });
+  await approveGovernanceProfile('cpslai1', 'operator-a');
 
   assert.equal(getGovernanceProfile('cpslai1').profile.status, GOVERNANCE_STATUS.APPROVED);
   assert.equal(getGovernanceProfile('cpslai2').profile.status, GOVERNANCE_STATUS.PENDING_APPROVAL);
@@ -170,15 +197,47 @@ test('GET-equivalent lookup does not create a profile before Plug', () => {
   assert.equal(getGovernanceProfile('cpslai1').profiles.length, 0);
 });
 
-test('explicit Plug action creates an active profile and snapshot only projects it for every CPS', () => {
+test('DENIED re-evaluation requires a fresh Plug cycle and preserves the prior decision', async () => {
+  const cpsId = 'cpslai3';
+  process.env.GOVERNANCE_STORE_PATH = storeFile('denied-reevaluation');
+  const first = await createGovernanceProfileForPlug(cpsId, { id: cpsId }, { plugEventId: 'cpslai3-plug-reeval-1' });
+  const denied = (await rejectGovernanceProfile(cpsId, 'human-reviewer')).profile;
+  const blockedGate = evaluateLifecyclePlayGate({ cpsId, profile: denied, plugState: plugStateFor(cpsId) });
+  assert.equal(blockedGate.ok, false);
+  assert.equal(blockedGate.governanceStatus, GOVERNANCE_STATUS.DENIED);
+
+  closeGovernancePlugCycle(cpsId, 'test-lifecycle-close');
+  const reevaluation = await createGovernanceProfileForPlug(
+    cpsId,
+    { id: cpsId },
+    { plugEventId: 'cpslai3-plug-reeval-2' }
+  );
+  const profiles = getGovernanceProfile(cpsId).profiles;
+  const preservedDecision = profiles.find((profile) => profile.profileId === denied.profileId);
+
+  assert.notEqual(reevaluation.profile.profileId, first.profile.profileId);
+  assert.equal(reevaluation.activeProfile.status, GOVERNANCE_STATUS.PENDING_APPROVAL);
+  assert.equal(reevaluation.activeProfile.approvedAt, null);
+  assert.equal(reevaluation.activeProfile.approvedBy, null);
+  assert.equal(reevaluation.activeProfile.plugCycleStatus, 'ACTIVE');
+  assert.equal(preservedDecision.status, GOVERNANCE_STATUS.DENIED);
+  assert.equal(preservedDecision.plugCycleStatus, 'CLOSED');
+  assert.equal(profiles.length, 2);
+  assert.equal(
+    evaluateLifecyclePlayGate({ cpsId, profile: reevaluation.activeProfile, plugState: plugStateFor(cpsId) }).ok,
+    false
+  );
+});
+
+test('a new explicit Plug requires the prior approved cycle to close before opening a fresh pending profile', async () => {
   for (const [cpsId, , action] of cpsCases) {
     process.env.GOVERNANCE_STORE_PATH = storeFile(`explicit-plug-${cpsId}`);
-    const previous = createGovernanceProfileForPlug(
+    const previous = await createGovernanceProfileForPlug(
       cpsId,
       { id: cpsId },
       { plugEventId: `${cpsId}-previous-plug` }
     );
-    approveGovernanceProfile(cpsId, 'previous-operator');
+    await approveGovernanceProfile(cpsId, 'previous-operator');
     const asset = {
       cps: { cpsId, lifecyclePhase: 'registered' },
       aas: { id: `urn:test:${cpsId}:aas` },
@@ -188,13 +247,19 @@ test('explicit Plug action creates an active profile and snapshot only projects 
     updatePlugSnapshot({ acsmId: 'acsm1', assets: [asset] });
     assert.equal(
       getPlugState().assets[0].governance.status,
-      'NOT_DEFINED',
-      'registered discovery must not expose an older cycle as the active Plug profile'
+      GOVERNANCE_STATUS.APPROVED,
+      'hydration must recover the active approved cycle without creating a profile'
     );
+    assert.equal(getPlugState().assets[0].governance.activeProfile.profileId, previous.profile.profileId);
 
     const eventId = `${cpsId}-manual-plug-event-2`;
-    const created = createGovernanceProfileForPlug(cpsId, { id: cpsId }, { plugEventId: eventId });
-    const retried = createGovernanceProfileForPlug(cpsId, { id: cpsId }, { plugEventId: eventId });
+    await assert.rejects(
+      () => createGovernanceProfileForPlug(cpsId, { id: cpsId }, { plugEventId: eventId }),
+      (error) => error?.details?.code === 'ACTIVE_PLUG_CYCLE_CONFLICT'
+    );
+    closeGovernancePlugCycle(cpsId, 'test-explicit-unplug');
+    const created = await createGovernanceProfileForPlug(cpsId, { id: cpsId }, { plugEventId: eventId });
+    const retried = await createGovernanceProfileForPlug(cpsId, { id: cpsId }, { plugEventId: eventId });
     assert.equal(created.profile.profileVersion, previous.profile.profileVersion + 1);
     assert.equal(created.activeProfile.plugCycleStatus, 'ACTIVE');
     assert.equal(created.activeProfile.status, GOVERNANCE_STATUS.PENDING_APPROVAL);
@@ -212,20 +277,37 @@ test('explicit Plug action creates an active profile and snapshot only projects 
     const current = projected.assets.find((item) => item.cps.cpsId === cpsId)?.governance;
     assert.equal(current.activeProfile.profileId, created.activeProfile.profileId);
     assert.equal(current.status, GOVERNANCE_STATUS.PENDING_APPROVAL);
-    assert.equal(canApproveLifecycleGovernance({ registered: true, profile: current.activeProfile }), true);
-    assert.equal(governancePermitsPlay({ registered: true, profile: current.activeProfile }), false);
+    assert.equal(canApproveLifecycleGovernance({ registered: true, profile: created.activeProfile }), true);
+    assert.equal(governancePermitsPlay({ registered: true, profile: created.activeProfile }), false);
   }
 });
 
-test('UI lifecycle governance predicates are isolated and status-driven', () => {
-  const pending = buildGovernanceProfile('cpslai2');
+test('UI lifecycle governance predicates require an approved profile and its matching backend gate', () => {
+  const pending = {
+    ...buildGovernanceProfile('cpslai2'),
+    profileId: 'cpslai2-profile-1',
+    plugCycleId: 'cpslai2-cycle-1',
+    plugEventId: 'cpslai2-event-1',
+  };
   const approved = approveGovernanceProfileSnapshot(pending);
   const denied = { ...pending, status: GOVERNANCE_STATUS.DENIED };
+  const matchingGate = {
+    ok: true,
+    profileId: approved.profileId,
+    plugCycleId: approved.plugCycleId,
+    plugEventId: approved.plugEventId,
+  };
 
   assert.equal(canApproveLifecycleGovernance({ registered: true, profile: pending }), true);
   assert.equal(governancePermitsPlay({ registered: true, profile: pending }), false);
   assert.equal(canApproveLifecycleGovernance({ registered: true, profile: approved }), false);
-  assert.equal(governancePermitsPlay({ registered: true, profile: approved }), true);
+  assert.equal(governancePermitsPlay({ registered: true, profile: approved }), false);
+  assert.equal(governancePermitsPlay({ registered: true, profile: approved, gate: matchingGate }), true);
+  assert.equal(governancePermitsPlay({
+    registered: true,
+    profile: approved,
+    gate: { ...matchingGate, plugCycleId: 'historical-cycle' },
+  }), false);
   assert.equal(canApproveLifecycleGovernance({ registered: true, profile: denied }), false);
   assert.equal(governancePermitsPlay({ registered: true, profile: denied }), false);
   assert.equal(canApproveLifecycleGovernance({ registered: false, profile: pending }), false);

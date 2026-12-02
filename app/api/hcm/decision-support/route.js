@@ -1,11 +1,7 @@
 import { buildDecisionSupportRecommendations } from '../../../../lib/hcm/decisionSupportRecommendations.mjs';
 import { buildExperienceAwareRecommendation } from '../../../../lib/hcm/experienceAwareRecommendation.mjs';
 import { qualifyHistoricalEvidence } from '../../../../lib/hcm/historicalEvidenceQualification.mjs';
-import {
-  getEpisode,
-  getKnowledgeItemById,
-  retrieveLevel1Experiences,
-} from '../../../../services/memory/cognitiveEpisodicMemoryService.js';
+import { getHcmFacade } from '../../../../lib/acsm/hcmFacade.mjs';
 import { jsonError, jsonOk } from '../_response.js';
 
 const optionalNumber = (value, name) => {
@@ -23,9 +19,12 @@ const parseJson = (value, fallback = null) => {
   try { return JSON.parse(value); } catch { return value; }
 };
 
-const qualificationFor = (experience, currentContext) => {
-  const episode = getEpisode(experience.episodeId);
-  const knowledgeItem = getKnowledgeItemById(experience.knowledgeId);
+const qualificationFor = async (experience, currentContext) => {
+  const facade = getHcmFacade();
+  const [episode, knowledgeItem] = await Promise.all([
+    facade.getEpisode(experience.episodeId),
+    facade.getKnowledgeItemById(experience.knowledgeId),
+  ]);
   const feedbackEvidence = episode?.events?.find((item) => item.eventType === 'feedback') ?? null;
   const executionEvent = episode?.events?.find((item) => item.eventType === 'execution') ?? null;
   const executionEvidence = executionEvent?.content ?? executionEvent ?? null;
@@ -69,7 +68,7 @@ export async function GET(request) {
       trend: currentContextAvailable ? searchParams.get('trend') || undefined : undefined,
       learningPattern: currentContextAvailable ? searchParams.get('learningPattern') || undefined : undefined,
     };
-    const experiences = retrieveLevel1Experiences({
+    const experiences = await getHcmFacade().retrieveLevel1Experiences({
       currentContext,
       currentEpisodeId: searchParams.get('currentEpisodeId'),
       before,
@@ -79,7 +78,7 @@ export async function GET(request) {
     const experienceAwareRecommendation = buildExperienceAwareRecommendation({
       cpsId, currentContext, originalRecommendation, experiences,
     });
-    const qualifications = experiences.map((experience) => qualificationFor(experience, currentContext));
+    const qualifications = await Promise.all(experiences.map((experience) => qualificationFor(experience, currentContext)));
     const decisionSupport = buildDecisionSupportRecommendations({
       cpsId,
       originalRecommendation,

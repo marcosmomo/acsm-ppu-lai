@@ -5,7 +5,9 @@
       "id": "urn:ufsc:lai:ppu:cps-lai-03:aas",
       "idShort": "CPSLAI03_AAS",
       "displayName": [{ "language": "en", "text": "CPS-LAI-03 – Sorting Station" }],
-      "description": [{ "language": "en", "text": "AAS V3.2 do CPS-LAI-03 – Sorting Station, preparado para descoberta futura, representação, ciclo de vida PPU e governança conceitual na ACSM-PPU-LAI. Bindings físicos de processo aguardam confirmação no LAI." }],
+      "description": [{ "language": "en", 
+      "text": "AAS V3.2 do CPS-LAI-03 – Sorting Station, preparado para descoberta futura, representação, ciclo de vida PPU e governança conceitual na ACSM-PPU-LAI. Bindings físicos de processo aguardam confirmação no LAI.",
+      "namesid": "Siemens - FESTO Sorting Station LAI - S7-1500 PLC - OPC UA Server - MQTT Client" }],
       "assetInformation": {
         "assetKind": "Instance",
         "globalAssetId": "urn:ufsc:lai:asset:cps-lai-03:sorting",

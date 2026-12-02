@@ -1,0 +1,5 @@
+.env.local
+evidence/*.json
+!evidence/.gitkeep
+input/*.json
+!input/.gitkeep

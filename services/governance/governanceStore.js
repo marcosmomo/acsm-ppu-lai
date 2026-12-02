@@ -12,10 +12,8 @@ import {
   getGovernableActionPolicy,
   normalizeGovernanceStatus,
 } from '../../lib/governance/policies.js';
-import {
-  openEpisode,
-  registerEvent,
-} from '../memory/cognitiveEpisodicMemoryService.js';
+import { getHcmFacade } from '../../lib/acsm/hcmFacade.mjs';
+import { withGovernanceFileLock, withGovernanceFileLockSync } from '../../lib/governance/governanceFileLock.mjs';
 import { executeGovernedAction } from './governedActionExecutor.js';
 import { buildGovernanceDecisionPpuEvent } from '../../lib/acsm/ppuEventBuilder.mjs';
 import {
@@ -26,10 +24,11 @@ import {
   sanitizeOutboxError,
 } from '../../lib/acsm/ppuOutbox.mjs';
 
-const DEFAULT_STORE = { profiles: {}, profileVersions: {}, pendingActions: {}, history: [], ppuOutbox: {} };
+const DEFAULT_STORE = { profiles: {}, profileVersions: {}, pendingActions: {}, history: [], ppuOutbox: {}, hcmOutbox: {} };
 
 const storePath = () =>
   process.env.GOVERNANCE_STORE_PATH || path.join(process.cwd(), 'data', 'governance-store.json');
+export const getGovernanceStorePath = () => path.resolve(storePath());
 
 const clone = (value) => {
   try {
@@ -100,6 +99,7 @@ const normalizeStore = (store = {}) => {
       store.pendingActions && typeof store.pendingActions === 'object' ? store.pendingActions : {},
     history: Array.isArray(store.history) ? store.history : [],
     ppuOutbox: normalizePpuOutbox(store.ppuOutbox),
+    hcmOutbox: store.hcmOutbox && typeof store.hcmOutbox === 'object' ? store.hcmOutbox : {},
   };
 };
 
@@ -115,21 +115,23 @@ const readStore = () => {
 
 const writeStore = (store) => {
   const normalized = normalizeStore(store);
-  const file = storePath();
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  const temporaryFile = `${file}.${process.pid}.${Date.now()}.tmp`;
-  try {
-    fs.writeFileSync(temporaryFile, `${JSON.stringify(normalized, null, 2)}\n`, 'utf-8');
-    fs.renameSync(temporaryFile, file);
-  } catch (error) {
+  const file = getGovernanceStorePath();
+  return withGovernanceFileLockSync(file, () => {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    const temporaryFile = `${file}.${process.pid}.${Date.now()}.tmp`;
     try {
-      if (fs.existsSync(temporaryFile)) fs.unlinkSync(temporaryFile);
-    } catch {
-      // Preserve the original storage failure; temporary cleanup is best effort.
+      fs.writeFileSync(temporaryFile, `${JSON.stringify(normalized, null, 2)}\n`, 'utf-8');
+      fs.renameSync(temporaryFile, file);
+    } catch (error) {
+      try {
+        if (fs.existsSync(temporaryFile)) fs.unlinkSync(temporaryFile);
+      } catch {
+        // Preserve the original storage failure; temporary cleanup is best effort.
+      }
+      throw error;
     }
-    throw error;
-  }
-  return clone(normalized);
+    return clone(normalized);
+  });
 };
 
 export const enqueuePpuOutboxEvent = (ppuEvent) => {
@@ -172,46 +174,84 @@ const recordHistory = (store, event) => {
   return entry;
 };
 
-const recordHcmGovernanceEvent = (eventType, content = {}) => {
-  try {
-    if (content.episodeId) {
-      try {
-        return registerEvent({
-          episodeId: content.episodeId,
-          source: 'acsm1',
-          eventType,
-          content: {
-            eventType: String(eventType || '').toUpperCase(),
-            ...content,
-          },
-        });
-      } catch (error) {
-        console.warn('[GOVERNANCE_HCM_DIRECT_WARN]', error?.message || error);
-      }
-    }
-
-    const opened = openEpisode({
-      trigger: 'governance',
-      source: 'acsm1',
-      targetCps: content.cpsId,
-      recommendation: `Governance event: ${eventType}`,
-      contextSnapshot: content,
-    });
-    if (!opened?.episode?.episodeId) return null;
-    return registerEvent({
-      episodeId: opened.episode.episodeId,
-      source: 'acsm1',
+const queueHcmGovernanceEvent = (store, eventType, content = {}) => {
+  // Governance history is canonical. HCM events must reference a legitimate
+  // episode; never synthesize one just to mirror a governance audit record.
+  const historyId = content.id || `${eventType}-${content.actionId || content.profileId || content.cpsId || 'governance'}`;
+  const eventId = `gov-${String(historyId).replace(/[^a-z0-9_-]/gi, '-')}`;
+  store.hcmOutbox ||= {};
+  if (!content.episodeId) {
+    store.hcmOutbox[eventId] ||= {
+      eventId,
+      status: 'skipped',
+      reason: 'HCM_EPISODE_NOT_PROVIDED',
+      createdAt: nowIso(),
       eventType,
-      content: {
-        eventType: String(eventType || '').toUpperCase(),
-        ...content,
+      historyId,
+    };
+    return { status: store.hcmOutbox[eventId].status, eventId, reason: store.hcmOutbox[eventId].reason };
+  }
+  if (!store.hcmOutbox[eventId]) {
+    store.hcmOutbox[eventId] = {
+      eventId,
+      status: 'pending',
+      attempts: 0,
+      createdAt: nowIso(),
+      payload: {
+        eventId,
+        episodeId: content.episodeId,
+        source: 'acsm1',
+        eventType,
+        content: { eventType: String(eventType || '').toUpperCase(), ...content },
       },
-    });
+    };
+  }
+  return { status: store.hcmOutbox[eventId].status, eventId };
+};
+
+const deliverHcmGovernanceEvent = async (store, queued) => {
+  if (!queued?.eventId || queued.status === 'skipped') return queued;
+  const entry = store.hcmOutbox?.[queued.eventId];
+  if (!entry || entry.status === 'delivered') return { status: entry?.status || queued.status, eventId: queued.eventId };
+  try {
+    const result = await getHcmFacade().registerEvent(entry.payload);
+    const latestStore = readStore();
+    const latestEntry = latestStore.hcmOutbox?.[entry.eventId] || entry;
+    latestEntry.status = 'delivered';
+    latestEntry.deliveredAt = nowIso();
+    delete latestEntry.lastError;
+    latestStore.hcmOutbox[entry.eventId] = latestEntry;
+    writeStore(latestStore);
+    Object.assign(store, latestStore);
+    return { status: 'delivered', eventId: entry.eventId, result };
   } catch (error) {
-    console.warn('[GOVERNANCE_HCM_WARN]', error?.message || error);
-    return null;
+    const latestStore = readStore();
+    const latestEntry = latestStore.hcmOutbox?.[entry.eventId] || entry;
+    latestEntry.status = 'pending';
+    latestEntry.attempts = (Number(latestEntry.attempts) || 0) + 1;
+    latestEntry.lastAttemptAt = nowIso();
+    latestEntry.lastError = {
+      code: String(error?.code || 'HCM_PERSISTENCE_FAILED').slice(0, 80),
+      message: String(error?.message || error).slice(0, 300),
+    };
+    latestStore.hcmOutbox[entry.eventId] = latestEntry;
+    writeStore(latestStore);
+    Object.assign(store, latestStore);
+    console.error('[GOVERNANCE_HCM_PENDING]', { eventId: entry.eventId, ...latestEntry.lastError });
+    return { status: 'pending', eventId: entry.eventId, error: latestEntry.lastError };
   }
 };
+
+export async function flushPendingGovernanceHcmEvents() {
+  return withGovernanceFileLock(getGovernanceStorePath(), async () => {
+    const store = readStore();
+    const results = [];
+    for (const entry of Object.values(store.hcmOutbox || {}).filter((item) => item.status === 'pending')) {
+      results.push(await deliverHcmGovernanceEvent(store, { status: 'pending', eventId: entry.eventId }));
+    }
+    return results;
+  });
+}
 
 const recordGovernedActionExecution = (store, action, execution, governanceDecision) => {
   const event = recordHistory(store, {
@@ -230,8 +270,7 @@ const recordGovernedActionExecution = (store, action, execution, governanceDecis
     appliedVariation: execution.appliedVariation,
     actionResult: execution.actionResult,
   });
-  recordHcmGovernanceEvent('governed_action_executed', event);
-  return event;
+  return { event, hcmQueued: queueHcmGovernanceEvent(store, 'governed_action_executed', event) };
 };
 
 const buildLimitDecisions = (autonomousLimit, humanApprovalLimit) => ({
@@ -310,7 +349,7 @@ export const ensureGovernanceProfile = (cpsId) => {
   };
 };
 
-export const createGovernanceProfileForPlug = (cpsId, cps = {}, { plugEventId = null } = {}) => {
+export const createGovernanceProfileForPlug = async (cpsId, cps = {}, { plugEventId = null } = {}) => {
   const key = normalizeCpsKey(cpsId || cps?.id || cps?.cpsId);
   if (!key) {
     const error = new Error('cpsId is required.');
@@ -320,51 +359,48 @@ export const createGovernanceProfileForPlug = (cpsId, cps = {}, { plugEventId = 
 
   const store = readStore();
   const versions = sortProfilesByVersion(store.profileVersions[key] || []);
+  const active = versions.filter((profile) => profile?.plugCycleStatus === 'ACTIVE').at(-1) || null;
   const eventProfile = plugEventId
     ? versions.find((profile) => profile?.plugEventId === plugEventId) || null
     : null;
-  if (eventProfile) {
+  if (active) {
+    if (plugEventId && active.plugEventId !== plugEventId) {
+      const error = new Error('A different Plug event cannot open a concurrent governance cycle.');
+      error.status = 409;
+      error.details = {
+        code: 'ACTIVE_PLUG_CYCLE_CONFLICT',
+        cpsId: key,
+        activePlugEventId: active.plugEventId || null,
+        activePlugCycleId: active.plugCycleId || null,
+        activeProfileId: active.profileId || null,
+      };
+      throw error;
+    }
     return {
-      profile: eventProfile,
-      activeProfile: eventProfile.plugCycleStatus === 'ACTIVE' ? eventProfile : null,
-      governanceStatus: eventProfile.status,
+      profile: active,
+      activeProfile: active,
+      governanceStatus: active.status,
       profiles: versions,
       history: versions,
       created: false,
       newPlugCycle: false,
+      idempotent: Boolean(plugEventId && active.plugEventId === plugEventId),
     };
   }
-  const active = versions.filter((profile) => profile?.plugCycleStatus === 'ACTIVE').at(-1) || null;
-  const existing = active || null;
-  if (existing && !plugEventId) {
-    return {
-      profile: existing,
-      activeProfile: existing,
-      governanceStatus: existing.status,
-      profiles: versions,
-      history: versions,
-      created: false,
+  if (eventProfile) {
+    const error = new Error('The Plug event already belongs to a closed governance cycle.');
+    error.status = 409;
+    error.details = {
+      code: 'PLUG_EVENT_CYCLE_CLOSED',
+      cpsId: key,
+      plugEventId,
+      plugCycleId: eventProfile.plugCycleId || null,
+      profileId: eventProfile.profileId || null,
     };
+    throw error;
   }
 
-  const plugClosedAt = existing ? nowIso() : null;
-  const closedVersions = existing
-    ? versions.map((profile) => profile.profileId === existing.profileId
-      ? { ...profile, plugCycleStatus: 'CLOSED', plugClosedAt }
-      : profile)
-    : versions;
-  if (existing) {
-    recordHistory(store, {
-      eventType: 'GOVERNANCE_PLUG_CYCLE_CLOSED',
-      cpsId: key,
-      plugCycleId: existing.plugCycleId || null,
-      profileId: existing.profileId,
-      profileVersion: existing.profileVersion,
-      status: existing.status,
-      closedBy: 'new-plug-event',
-      plugClosedAt,
-    });
-  }
+  const closedVersions = versions;
   const latest = getLatestProfile(closedVersions);
   {
       const profileVersion = closedVersions.length
@@ -403,8 +439,9 @@ export const createGovernanceProfileForPlug = (cpsId, cps = {}, { plugEventId = 
         status: profile.status,
         template: profile.template,
       });
-      recordHcmGovernanceEvent(latest ? 'governance_plug_cycle_opened' : 'governance_profile_created', event);
+      const hcmQueued = queueHcmGovernanceEvent(store, latest ? 'governance_plug_cycle_opened' : 'governance_profile_created', event);
       writeStore(store);
+      const hcmPersistence = await deliverHcmGovernanceEvent(store, hcmQueued);
       return {
         profile,
         activeProfile: profile,
@@ -413,10 +450,103 @@ export const createGovernanceProfileForPlug = (cpsId, cps = {}, { plugEventId = 
         history: store.profileVersions[key],
         created: true,
         newPlugCycle: Boolean(latest),
+        hcmPersistence,
       };
   }
 };
 
+const correlatedCloseIdentity = (input = {}) => {
+  const identity = {
+    cpsId: normalizeCpsKey(input.cpsId),
+    profileId: String(input.profileId || '').trim(),
+    plugCycleId: String(input.plugCycleId || '').trim(),
+    plugEventId: String(input.plugEventId || '').trim(),
+  };
+  const missing = Object.entries(identity).filter(([, value]) => !value).map(([key]) => key);
+  if (missing.length) {
+    const error = new Error(`Complete Plug cycle identity is required (${missing.join(', ')}).`);
+    error.code = 'GOVERNANCE_UNPLUG_IDENTITY_REQUIRED';
+    error.status = 400;
+    error.details = { code: error.code, missing };
+    throw error;
+  }
+  return identity;
+};
+
+const governanceCycleConflict = (code, message, identity, profile = null) => {
+  const error = new Error(message);
+  error.code = code;
+  error.status = 409;
+  error.details = { code, identity, activeProfileId: profile?.profileId || null,
+    activePlugCycleId: profile?.plugCycleId || null, activePlugEventId: profile?.plugEventId || null };
+  return error;
+};
+
+/** Read-only identity check used before the Unplug route queues any PPU event. */
+export const validateGovernancePlugCycleForUnplug = (input = {}) => {
+  const identity = correlatedCloseIdentity(input);
+  const store = readStore();
+  const versions = store.profileVersions[identity.cpsId] || [];
+  const active = store.profiles[identity.cpsId]?.plugCycleStatus === 'ACTIVE'
+    ? store.profiles[identity.cpsId]
+    : versions.find((item) => item?.plugCycleStatus === 'ACTIVE') || null;
+  const matches = (profile) => profile?.cpsId === identity.cpsId &&
+    profile?.profileId === identity.profileId && profile?.plugCycleId === identity.plugCycleId &&
+    profile?.plugEventId === identity.plugEventId;
+  if (active && matches(active)) return { valid: true, idempotent: false, identity, profile: clone(active) };
+  const closed = versions.find((item) => matches(item) && item?.plugCycleStatus === 'CLOSED' &&
+    item?.unplugEventId === String(input.unplugEventId || '').trim());
+  if (!active && closed) return { valid: true, idempotent: true, identity, profile: clone(closed) };
+  throw governanceCycleConflict('GOVERNANCE_UNPLUG_IDENTITY_CONFLICT',
+    'Unplug identity does not match the active Plug cycle.', identity, active);
+};
+
+/** Correlated, retry-safe close used only after the lifecycle authority accepts Unplug. */
+export const closeGovernancePlugCycleCorrelated = (input = {}) => {
+  const identity = correlatedCloseIdentity(input);
+  const unplugEventId = String(input.unplugEventId || '').trim();
+  const transitionId = String(input.unplugEvidence?.transitionId || '').trim();
+  if (input.unplugEvidence?.accepted !== true || !unplugEventId || !transitionId) {
+    const error = new Error('Accepted correlated Unplug evidence is required to close a Plug cycle.');
+    error.code = 'GOVERNANCE_UNPLUG_EVIDENCE_REQUIRED';
+    error.status = 409;
+    error.details = { code: error.code };
+    throw error;
+  }
+  const validation = validateGovernancePlugCycleForUnplug({ ...identity, unplugEventId });
+  if (validation.idempotent) {
+    if (validation.profile.unplugTransitionId !== transitionId) {
+      throw governanceCycleConflict('GOVERNANCE_CLOSE_EVIDENCE_CONFLICT',
+        'Retry evidence differs from the evidence used for the original close.', identity, validation.profile);
+    }
+    return { profile: validation.profile, governanceStatus: validation.profile.status, closed: false, idempotent: true };
+  }
+
+  const store = readStore();
+  const current = store.profiles[identity.cpsId];
+  if (!current || current.plugCycleStatus !== 'ACTIVE' || current.profileId !== identity.profileId ||
+      current.plugCycleId !== identity.plugCycleId || current.plugEventId !== identity.plugEventId) {
+    throw governanceCycleConflict('GOVERNANCE_UNPLUG_IDENTITY_CONFLICT',
+      'Active Plug cycle changed before correlated close.', identity, current);
+  }
+  const plugClosedAt = nowIso();
+  const profile = { ...current, plugCycleStatus: 'CLOSED', plugClosedAt,
+    unplugEventId, unplugTransitionId: transitionId, closedBy: input.closedBy || 'lifecycle-unplug' };
+  store.profiles[identity.cpsId] = profile;
+  store.profileVersions[identity.cpsId] = sortProfilesByVersion(
+    (store.profileVersions[identity.cpsId] || [current]).map((item) => item?.profileId === profile.profileId ? profile : item)
+  );
+  recordHistory(store, {
+    eventType: 'GOVERNANCE_PLUG_CYCLE_CLOSED', ...identity,
+    profileVersion: profile.profileVersion, status: profile.status,
+    closedBy: profile.closedBy, unplugEventId, unplugTransitionId: transitionId, plugClosedAt,
+  });
+  writeStore(store);
+  return { profile, governanceStatus: profile.status, closed: true, idempotent: false };
+};
+
+// Legacy compatibility for isolated historical tooling; the operational Unplug path uses
+// closeGovernancePlugCycleCorrelated and must never close by CPS key alone.
 export const closeGovernancePlugCycle = (cpsId, closedBy = 'lifecycle-unplug') => {
   const key = normalizeCpsKey(cpsId);
   if (!key) {
@@ -488,7 +618,8 @@ export const getActiveGovernanceProfile = (cpsId) => {
 export const updateGovernanceProfile = (
   cpsId,
   policies = {},
-  updatedBy = 'human-operator'
+  updatedBy = 'human-operator',
+  expected = {}
 ) => {
   const key = normalizeCpsKey(cpsId);
   if (!key) {
@@ -507,6 +638,8 @@ export const updateGovernanceProfile = (
     error.details = { code: 'GOVERNANCE_PROFILE_NOT_FOUND' };
     throw error;
   }
+
+  assertExpectedActiveProfile(current, expected);
 
   if (normalizeGovernanceStatus(current.status) !== GOVERNANCE_STATUS.PENDING_APPROVAL) {
     const error = new Error('Governance Profile is not editable.');
@@ -583,7 +716,25 @@ export const updateGovernanceProfile = (
   return { profile, governanceStatus: profile.status };
 };
 
-export const approveGovernanceProfile = (cpsId, approvedBy = 'human-operator') => {
+function assertExpectedActiveProfile(current, expected = {}) {
+  const mismatches = ['profileId', 'plugCycleId', 'plugEventId'].filter(
+    (field) => expected?.[field] != null && current?.[field] !== expected[field]
+  );
+  if (!current || current.plugCycleStatus !== 'ACTIVE' || mismatches.length) {
+    const error = new Error('Governance decision does not match the active Plug cycle.');
+    error.status = 409;
+    error.details = {
+      code: 'GOVERNANCE_CYCLE_MISMATCH',
+      expected,
+      activeProfileId: current?.profileId || null,
+      activePlugCycleId: current?.plugCycleId || null,
+      activePlugEventId: current?.plugEventId || null,
+    };
+    throw error;
+  }
+}
+
+export const approveGovernanceProfile = async (cpsId, approvedBy = 'human-operator', expected = {}) => {
   const key = normalizeCpsKey(cpsId);
   const store = readStore();
   const current = store.profiles[key] || null;
@@ -593,6 +744,7 @@ export const approveGovernanceProfile = (cpsId, approvedBy = 'human-operator') =
     error.details = { code: 'GOVERNANCE_PROFILE_REQUIRED', cpsId: key };
     throw error;
   }
+  assertExpectedActiveProfile(current, expected);
   if (normalizeGovernanceStatus(current.status) !== GOVERNANCE_STATUS.PENDING_APPROVAL) {
     const error = new Error('Only the pending profile for the active Plug cycle can be approved.');
     error.status = 409;
@@ -625,8 +777,8 @@ export const approveGovernanceProfile = (cpsId, approvedBy = 'human-operator') =
     status: profile.status,
     approvedBy,
   });
-  recordHcmGovernanceEvent('governance_profile_approved', event);
-  const ppuEvent = key === 'cpslai1'
+  const hcmQueued = queueHcmGovernanceEvent(store, 'governance_profile_approved', event);
+  const ppuEvent = ['cpslai1', 'cpslai2', 'cpslai3'].includes(key)
     ? buildGovernanceDecisionPpuEvent({
         cpsId: key,
         decision: 'APPROVED',
@@ -648,10 +800,11 @@ export const approveGovernanceProfile = (cpsId, approvedBy = 'human-operator') =
     }
   }
   writeStore(store);
-  return { profile, governanceStatus: profile.status, ppuEvent, ppuOutbox };
+  const hcmPersistence = await deliverHcmGovernanceEvent(store, hcmQueued);
+  return { profile, governanceStatus: profile.status, ppuEvent, ppuOutbox, hcmPersistence };
 };
 
-export const rejectGovernanceProfile = (cpsId, rejectedBy = 'human-operator') => {
+export const rejectGovernanceProfile = async (cpsId, rejectedBy = 'human-operator', expected = {}) => {
   const key = normalizeCpsKey(cpsId);
   const store = readStore();
   const current = store.profiles[key] || null;
@@ -659,6 +812,18 @@ export const rejectGovernanceProfile = (cpsId, rejectedBy = 'human-operator') =>
     const error = new Error('Governance Profile not found. Complete Plug first.');
     error.status = 409;
     error.details = { code: 'GOVERNANCE_PROFILE_REQUIRED', cpsId: key };
+    throw error;
+  }
+  assertExpectedActiveProfile(current, expected);
+  if (normalizeGovernanceStatus(current.status) !== GOVERNANCE_STATUS.PENDING_APPROVAL) {
+    const error = new Error('Only the pending profile for the active Plug cycle can be rejected.');
+    error.status = 409;
+    error.details = {
+      code: 'GOVERNANCE_PROFILE_NOT_PENDING',
+      cpsId: key,
+      status: current.status,
+      profileId: current.profileId,
+    };
     throw error;
   }
   const decisionEffective = normalizeGovernanceStatus(current.status) !== GOVERNANCE_STATUS.DENIED;
@@ -685,8 +850,8 @@ export const rejectGovernanceProfile = (cpsId, rejectedBy = 'human-operator') =>
     status: profile.status,
     rejectedBy,
   });
-  recordHcmGovernanceEvent('governance_profile_rejected', event);
-  const ppuEvent = key === 'cpslai1' && decisionEffective
+  const hcmQueued = queueHcmGovernanceEvent(store, 'governance_profile_rejected', event);
+  const ppuEvent = ['cpslai1', 'cpslai2', 'cpslai3'].includes(key) && decisionEffective
     ? buildGovernanceDecisionPpuEvent({
         cpsId: key,
         decision: 'REJECTED',
@@ -708,7 +873,8 @@ export const rejectGovernanceProfile = (cpsId, rejectedBy = 'human-operator') =>
     }
   }
   writeStore(store);
-  return { profile, governanceStatus: profile.status, ppuEvent, ppuOutbox };
+  const hcmPersistence = await deliverHcmGovernanceEvent(store, hcmQueued);
+  return { profile, governanceStatus: profile.status, ppuEvent, ppuOutbox, hcmPersistence };
 };
 
 export const checkGovernance = async (request = {}) => {
@@ -776,7 +942,10 @@ export const checkGovernance = async (request = {}) => {
     episodeId: request.episodeId || null,
     recommendation: request.recommendation || null,
   });
-  recordHcmGovernanceEvent('governance_check', event);
+  const hcmResults = [];
+  const checkHcmQueued = queueHcmGovernanceEvent(store, 'governance_check', event);
+  writeStore(store); // The governance decision is durable before any HCM attempt or action execution.
+  hcmResults.push(await deliverHcmGovernanceEvent(store, checkHcmQueued));
 
   let execution = null;
   if (result.decision === GOVERNANCE_DECISION.ALLOW) {
@@ -795,7 +964,9 @@ export const checkGovernance = async (request = {}) => {
     };
     try {
       execution = await executeGovernedAction(actionRequest);
-      recordGovernedActionExecution(store, actionRequest, execution, result.decision);
+      const recorded = recordGovernedActionExecution(store, actionRequest, execution, result.decision);
+      writeStore(store);
+      hcmResults.push(await deliverHcmGovernanceEvent(store, recorded.hcmQueued));
     } catch (error) {
       execution = {
         executionStatus: 'FAILED',
@@ -814,13 +985,15 @@ export const checkGovernance = async (request = {}) => {
         executionStatus: execution.executionStatus,
         error: execution.error,
       });
-      recordHcmGovernanceEvent('governed_action_executed', {
+      const hcmQueued = queueHcmGovernanceEvent(store, 'governed_action_executed', {
         ...actionRequest,
         eventType: 'GOVERNED_ACTION_EXECUTION_FAILED',
         executionStatus: execution.executionStatus,
         error: execution.error,
         episodeId: request.episodeId || null,
       });
+      writeStore(store);
+      hcmResults.push(await deliverHcmGovernanceEvent(store, hcmQueued));
     }
   }
 
@@ -832,6 +1005,7 @@ export const checkGovernance = async (request = {}) => {
     governanceStatus: profile.status,
     pendingAction,
     execution,
+    hcmPersistence: hcmResults,
   };
 };
 
@@ -847,6 +1021,13 @@ export const decideGovernanceAction = async (actionId, decision, decidedBy = 'hu
     const error = new Error('Pending governance action not found.');
     error.status = 404;
     throw error;
+  }
+
+  // Once a human decision is committed, retries only reconcile pending HCM
+  // audit records. They never execute the governed action a second time.
+  if (action.status !== GOVERNANCE_ACTION_STATUS.PENDING_HUMAN_APPROVAL) {
+    const hcmPersistence = await flushPendingGovernanceHcmEvents();
+    return { action, pendingActions: listPendingGovernanceActions(), hcmPersistence, idempotent: true };
   }
 
   const approved = decision === GOVERNANCE_ACTION_STATUS.APPROVED;
@@ -870,7 +1051,11 @@ export const decideGovernanceAction = async (actionId, decision, decidedBy = 'hu
     decidedBy,
     episodeId: next.episodeId || null,
   });
-  recordHcmGovernanceEvent('governance_human_decision', event);
+  const hcmResults = [];
+  const decisionHcmQueued = queueHcmGovernanceEvent(store, 'governance_human_decision', event);
+  // Commit the human decision before HCM I/O or the governed action.
+  writeStore(store);
+  hcmResults.push(await deliverHcmGovernanceEvent(store, decisionHcmQueued));
 
   if (approved) {
     try {
@@ -885,7 +1070,9 @@ export const decideGovernanceAction = async (actionId, decision, decidedBy = 'hu
         executedAt: execution.executedAt,
         executionResult: execution,
       };
-      recordGovernedActionExecution(store, store.pendingActions[actionId], execution, GOVERNANCE_DECISION.HUMAN_APPROVAL);
+      const recorded = recordGovernedActionExecution(store, store.pendingActions[actionId], execution, GOVERNANCE_DECISION.HUMAN_APPROVAL);
+      writeStore(store);
+      hcmResults.push(await deliverHcmGovernanceEvent(store, recorded.hcmQueued));
     } catch (error) {
       store.pendingActions[actionId] = {
         ...next,
@@ -903,23 +1090,27 @@ export const decideGovernanceAction = async (actionId, decision, decidedBy = 'hu
         executionStatus: 'FAILED',
         error: error?.message || String(error),
       });
-      recordHcmGovernanceEvent('governed_action_executed', {
+      const hcmQueued = queueHcmGovernanceEvent(store, 'governed_action_executed', {
         ...store.pendingActions[actionId],
         eventType: 'GOVERNED_ACTION_EXECUTION_FAILED',
         executionStatus: 'FAILED',
         error: error?.message || String(error),
       });
+      writeStore(store);
+      hcmResults.push(await deliverHcmGovernanceEvent(store, hcmQueued));
     }
   }
 
   writeStore(store);
-  return { action: store.pendingActions[actionId], pendingActions: listPendingGovernanceActions() };
+  return { action: store.pendingActions[actionId], pendingActions: listPendingGovernanceActions(), hcmPersistence: hcmResults };
 };
 
 export const governanceStoreService = {
   ensureGovernanceProfile,
   createGovernanceProfileForPlug,
   closeGovernancePlugCycle,
+  closeGovernancePlugCycleCorrelated,
+  validateGovernancePlugCycleForUnplug,
   getGovernanceProfile,
   updateGovernanceProfile,
   approveGovernanceProfile,
@@ -927,6 +1118,7 @@ export const governanceStoreService = {
   checkGovernance,
   listPendingGovernanceActions,
   decideGovernanceAction,
+  flushPendingGovernanceHcmEvents,
   enqueuePpuOutboxEvent,
   listPpuOutboxEvents,
   markPpuOutboxEventPublished,

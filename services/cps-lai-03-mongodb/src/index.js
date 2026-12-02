@@ -1,0 +1,13 @@
+import { COLLECTIONS, createPersistenceContract } from '../../cps-lai-mongodb-common/index.js';
+import { loadConfig, validateConfig } from './config.js';
+export { COLLECTIONS };
+export const CPS_ID='cpslai3';
+export const GOVERNANCE_ACTION='ADJUST_SORTING_THRESHOLD';
+const contract=createPersistenceContract({cpsId:CPS_ID,operationalTopics:['cpslai3/data','cpslai3/status','cpslai3/health','cpslai3/sensordata','cpslai3/oee'],cognitiveTopic:'acsm/cpslai3/learning',ppuTopic:'cpslai3/ppu/events',governanceAction:GOVERNANCE_ACTION});
+export const TOPICS=contract.topics;
+export const mapMessage=contract.mapMessage;
+export const storeIdempotent=contract.storeIdempotent;
+export const createIngestion=contract.createIngestion;
+export const prepareAdapters=contract.prepareAdapters;
+export const initialize=(config=loadConfig(),dependencies={})=>contract.initialize(validateConfig(config),dependencies);
+export { contract };

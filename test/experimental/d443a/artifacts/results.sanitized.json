@@ -1,0 +1,204 @@
+{
+  "config": {
+    "argv": [
+      "C:\\Program Files\\nodejs\\node.exe",
+      "C:\\bkp\\estagio doutoral\\Implementação ACSM PPU\\ACSM-PPU-LAI\\node_modules\\@playwright\\test\\cli.js",
+      "test",
+      "--config",
+      "test/experimental/d443a/playwright.config.mjs",
+      "--list"
+    ],
+    "configFile": "C:\\bkp\\estagio doutoral\\Implementação ACSM PPU\\ACSM-PPU-LAI\\test\\experimental\\d443a\\playwright.config.mjs",
+    "rootDir": "C:/bkp/estagio doutoral/Implementação ACSM PPU/ACSM-PPU-LAI/test/experimental/d443a",
+    "failOnFlakyTests": false,
+    "forbidOnly": false,
+    "fullyParallel": false,
+    "globalSetup": null,
+    "globalTeardown": null,
+    "globalTimeout": 0,
+    "grep": {},
+    "grepInvert": null,
+    "maxFailures": 0,
+    "metadata": {},
+    "preserveOutput": "always",
+    "projects": [
+      {
+        "outputDir": "C:/bkp/estagio doutoral/Implementação ACSM PPU/ACSM-PPU-LAI/test/experimental/d443a/artifacts/test-results",
+        "repeatEach": 1,
+        "retries": 0,
+        "metadata": {},
+        "id": "",
+        "name": "",
+        "testDir": "C:/bkp/estagio doutoral/Implementação ACSM PPU/ACSM-PPU-LAI/test/experimental/d443a",
+        "testIgnore": [],
+        "testMatch": [
+          "specs/**/*.spec.mjs"
+        ],
+        "timeout": 60000
+      }
+    ],
+    "filteredProjects": [
+      {
+        "grep": {},
+        "grepInvert": null,
+        "outputDir": "C:\\bkp\\estagio doutoral\\Implementação ACSM PPU\\ACSM-PPU-LAI\\test\\experimental\\d443a\\artifacts\\test-results",
+        "repeatEach": 1,
+        "retries": 0,
+        "metadata": {},
+        "name": "",
+        "testDir": "C:\\bkp\\estagio doutoral\\Implementação ACSM PPU\\ACSM-PPU-LAI\\test\\experimental\\d443a",
+        "snapshotDir": "C:\\bkp\\estagio doutoral\\Implementação ACSM PPU\\ACSM-PPU-LAI\\test\\experimental\\d443a",
+        "testIgnore": [],
+        "testMatch": [
+          "specs/**/*.spec.mjs"
+        ],
+        "timeout": 60000,
+        "use": {
+          "baseURL": "http://127.0.0.1:43143",
+          "trace": "off",
+          "screenshot": "only-on-failure",
+          "video": "off",
+          "extraHTTPHeaders": {
+            "x-d443a-mode": "MOCK"
+          }
+        },
+        "dependencies": [],
+        "ignoreSnapshots": false,
+        "__projectId": ""
+      }
+    ],
+    "quiet": false,
+    "reporter": [
+      [
+        "line",
+        null
+      ],
+      [
+        "html",
+        {
+          "outputFolder": "C:\\bkp\\estagio doutoral\\Implementação ACSM PPU\\ACSM-PPU-LAI\\test\\experimental\\d443a\\artifacts\\html",
+          "open": "never"
+        }
+      ],
+      [
+        "json",
+        {
+          "outputFile": "C:\\bkp\\estagio doutoral\\Implementação ACSM PPU\\ACSM-PPU-LAI\\test\\experimental\\d443a\\artifacts\\results.sanitized.json"
+        }
+      ]
+    ],
+    "reportSlowTests": {
+      "max": 5,
+      "threshold": 300000
+    },
+    "shard": null,
+    "tags": [],
+    "updateSnapshots": "default",
+    "updateSourceMethod": "patch",
+    "version": "1.65.1",
+    "workers": 1,
+    "webServer": {
+      "command": "node mock/server.mjs",
+      "url": "http://127.0.0.1:43143/health",
+      "reuseExistingServer": false,
+      "timeout": 15000
+    }
+  },
+  "suites": [
+    {
+      "title": "specs\\controlled-live-ui.spec.mjs",
+      "file": "specs/controlled-live-ui.spec.mjs",
+      "column": 0,
+      "line": 0,
+      "specs": [
+        {
+          "title": "CONTROLLED_LIVE: inspect the real ACSM interface without physical actions",
+          "ok": true,
+          "tags": [],
+          "tests": [
+            {
+              "timeout": 60000,
+              "annotations": [
+                {
+                  "type": "skip",
+                  "description": "Explicit CONTROLLED_LIVE opt-in is required.",
+                  "location": {
+                    "file": "C:\\bkp\\estagio doutoral\\Implementação ACSM PPU\\ACSM-PPU-LAI\\test\\experimental\\d443a\\specs\\controlled-live-ui.spec.mjs",
+                    "line": 3,
+                    "column": 6
+                  }
+                }
+              ],
+              "expectedStatus": "skipped",
+              "projectId": "",
+              "projectName": "",
+              "results": [],
+              "status": "skipped"
+            }
+          ],
+          "id": "8d2b4545253b2d3e6525-77dad714ab94d269da54",
+          "file": "specs/controlled-live-ui.spec.mjs",
+          "line": 5,
+          "column": 1
+        }
+      ]
+    },
+    {
+      "title": "specs\\sovereign-ecosystem.spec.mjs",
+      "file": "specs/sovereign-ecosystem.spec.mjs",
+      "column": 0,
+      "line": 0,
+      "specs": [
+        {
+          "title": "MOCK: MES discovers, contracts and consumes three selectively published CPS resources",
+          "ok": true,
+          "tags": [],
+          "tests": [
+            {
+              "timeout": 60000,
+              "annotations": [],
+              "expectedStatus": "passed",
+              "projectId": "",
+              "projectName": "",
+              "results": [],
+              "status": "skipped"
+            }
+          ],
+          "id": "37b1ef48cc415c460881-89ca5a30bf254bfc8f20",
+          "file": "specs/sovereign-ecosystem.spec.mjs",
+          "line": 12,
+          "column": 1
+        },
+        {
+          "title": "MOCK: sovereignty boundaries fail closed",
+          "ok": true,
+          "tags": [],
+          "tests": [
+            {
+              "timeout": 60000,
+              "annotations": [],
+              "expectedStatus": "passed",
+              "projectId": "",
+              "projectName": "",
+              "results": [],
+              "status": "skipped"
+            }
+          ],
+          "id": "37b1ef48cc415c460881-bc6ad3a938cf780fcb18",
+          "file": "specs/sovereign-ecosystem.spec.mjs",
+          "line": 54,
+          "column": 1
+        }
+      ]
+    }
+  ],
+  "errors": [],
+  "stats": {
+    "startTime": "2026-11-19T01:49:05.813Z",
+    "duration": 248.68499999999995,
+    "expected": 0,
+    "skipped": 3,
+    "unexpected": 0,
+    "flaky": 0
+  }
+}

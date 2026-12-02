@@ -272,6 +272,378 @@
   font-weight: 700;
 }
 
+.systemicToolbar {
+  display: grid;
+  grid-template-columns: minmax(180px, 0.7fr) minmax(280px, 1.3fr) auto;
+  align-items: end;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+
+.systemicFilter {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+
+.systemicFilter select,
+.systemicRefresh {
+  min-height: 38px;
+  border: 1px solid #cbd5e1;
+  border-radius: 6px;
+  background: #fff;
+  color: #0f172a;
+  padding: 8px 10px;
+  font: inherit;
+  font-size: 13px;
+}
+
+.systemicFilter select:focus-visible,
+.systemicRefresh:focus-visible,
+.systemicIdButton:focus-visible {
+  outline: 2px solid #2563eb;
+  outline-offset: 2px;
+}
+
+.systemicRefresh {
+  cursor: pointer;
+  border-color: #1d4ed8;
+  background: #1d4ed8;
+  color: #fff;
+  font-weight: 800;
+}
+
+.systemicRefresh:disabled {
+  cursor: wait;
+  opacity: 0.7;
+}
+
+.systemicError {
+  border: 1px solid #fecaca;
+  border-radius: 8px;
+  background: #fef2f2;
+  color: #991b1b;
+  padding: 14px;
+  font-weight: 700;
+}
+
+.systemicSelectedRow {
+  background: #eff6ff;
+}
+
+.systemicIdButton {
+  max-width: 240px;
+  border: 0;
+  background: none;
+  color: #1d4ed8;
+  padding: 0;
+  text-align: left;
+  font: inherit;
+  font-weight: 800;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+.systemicBadges {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.systemicBadge {
+  display: inline-flex;
+  align-items: center;
+  min-height: 22px;
+  border: 1px solid #cbd5e1;
+  border-radius: 999px;
+  background: #f1f5f9;
+  color: #334155;
+  padding: 2px 8px;
+  font-size: 10px;
+  font-weight: 900;
+  letter-spacing: 0.035em;
+}
+
+.provenanceSynthetic {
+  border-color: #fcd34d;
+  background: #fffbeb;
+  color: #92400e;
+}
+
+.provenanceInferred {
+  border-color: #bfdbfe;
+  background: #eff6ff;
+  color: #1e40af;
+}
+
+.provenanceHuman {
+  border-color: #bbf7d0;
+  background: #f0fdf4;
+  color: #166534;
+}
+
+.provenancePhysical {
+  border-color: #a7f3d0;
+  background: #ecfdf5;
+  color: #065f46;
+}
+
+.systemicDetails {
+  display: grid;
+  gap: 12px;
+  margin-top: 16px;
+}
+
+.systemicDetailsHeader {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  border-bottom: 1px solid #dbe3ef;
+  padding-bottom: 10px;
+}
+
+.systemicDetailsHeader h3 {
+  margin: 3px 0 0;
+  color: #0f172a;
+  font-size: 16px;
+  overflow-wrap: anywhere;
+}
+
+.systemicStatus {
+  border: 1px solid #cbd5e1;
+  border-radius: 999px;
+  background: #f8fafc;
+  color: #334155;
+  padding: 4px 9px;
+  font-size: 11px;
+  font-weight: 900;
+  text-transform: uppercase;
+}
+
+.systemicKnowledgeRecord {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+  border: 1px solid #dbe3ef;
+  border-radius: 8px;
+  background: #fbfdff;
+  padding: 12px;
+}
+
+.systemicRecordMeta {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 8px;
+}
+
+.systemicCompactGrid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.systemicOutcomeGrid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.systemicContribution {
+  min-width: 0;
+  border: 1px solid #e2e8f0;
+  border-radius: 7px;
+  background: #fff;
+  padding: 10px;
+}
+
+.systemicContributionCompact {
+  padding: 9px;
+}
+
+.systemicContributionHeader {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.systemicReadableSummary {
+  margin-top: 8px;
+  color: #334155;
+  font-size: 13px;
+  font-weight: 650;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.systemicContributionCompact .systemicReadableSummary {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+}
+
+.systemicUnavailable {
+  color: #94a3b8;
+  font-size: 11px;
+  font-weight: 900;
+  letter-spacing: 0.035em;
+}
+
+.systemicJson {
+  margin-top: 9px;
+  border-top: 1px solid #e2e8f0;
+  padding-top: 8px;
+}
+
+.systemicJson summary {
+  cursor: pointer;
+  color: #1d4ed8;
+  font-size: 12px;
+  font-weight: 800;
+}
+
+.systemicJson pre {
+  max-height: 220px;
+  overflow: auto;
+  margin: 8px 0 0;
+  border-radius: 6px;
+  background: #f8fafc;
+  padding: 9px;
+  color: #334155;
+  font: 11px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.systemicSafetyNote {
+  color: #92400e;
+  font-size: 11px;
+  font-weight: 800;
+}
+
+.systemicDecisionSupport {
+  display: grid;
+  gap: 12px;
+  border: 1px solid #bfdbfe;
+  border-radius: 8px;
+  background: #f8fbff;
+  padding: 14px;
+}
+
+.systemicDecisionSupportHeader,
+.systemicExperienceHeader {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.systemicDecisionSupportHeader h3 {
+  margin: 0;
+  color: #0f172a;
+  font-size: 16px;
+}
+
+.systemicDecisionNotice {
+  margin: 0;
+  color: #475569;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.systemicSearch {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 10px;
+}
+
+.systemicSearch label {
+  display: grid;
+  gap: 6px;
+}
+
+.systemicSearch input {
+  min-height: 38px;
+  border: 1px solid #cbd5e1;
+  border-radius: 6px;
+  background: #fff;
+  padding: 8px 10px;
+  color: #0f172a;
+  font: inherit;
+}
+
+.systemicExperienceList {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.systemicExperienceCard {
+  display: grid;
+  gap: 9px;
+  min-width: 0;
+  border: 1px solid #dbe3ef;
+  border-radius: 7px;
+  background: #fff;
+  padding: 11px;
+}
+
+.systemicExperienceMeta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px 12px;
+  color: #64748b;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.systemicMatchReason,
+.systemicHistoricalRecommendation p,
+.systemicDecisionHistory p {
+  margin: 0;
+  color: #334155;
+  font-size: 12px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+}
+
+.systemicEffectivenessNotice {
+  display: grid;
+  gap: 3px;
+  border-left: 3px solid #f59e0b;
+  background: #fffbeb;
+  padding: 8px;
+  color: #78350f;
+  font-size: 11px;
+}
+
+.systemicSupportedRecommendations {
+  display: grid;
+  gap: 8px;
+  border-top: 1px solid #dbe3ef;
+  padding-top: 11px;
+}
+
+.systemicSupportedRecommendations > div {
+  display: grid;
+  gap: 3px;
+  border-radius: 6px;
+  background: #fff;
+  padding: 9px;
+  color: #334155;
+  font-size: 12px;
+}
+
+.systemicSupportedRecommendations span {
+  color: #64748b;
+  font-size: 10px;
+}
+
 @media (max-width: 1180px) {
   .header,
   .twoColumnGrid {
@@ -290,6 +662,20 @@
   .traceStepLinked::after {
     display: none;
   }
+
+  .systemicToolbar {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .systemicCompactGrid,
+  .systemicOutcomeGrid,
+  .systemicExperienceList {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .systemicRefresh {
+    grid-column: 1 / -1;
+  }
 }
 
 @media (max-width: 760px) {
@@ -307,6 +693,14 @@
   .kpiGrid,
   .cognitionGrid,
   .trace {
+    grid-template-columns: 1fr;
+  }
+
+  .systemicToolbar,
+  .systemicCompactGrid,
+  .systemicOutcomeGrid,
+  .systemicExperienceList,
+  .systemicSearch {
     grid-template-columns: 1fr;
   }
 

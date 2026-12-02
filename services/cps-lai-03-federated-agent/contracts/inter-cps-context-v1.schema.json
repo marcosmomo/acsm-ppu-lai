@@ -1,0 +1,122 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:acsm:experimental:inter-cps-context:1.0.0",
+  "title": "Experimental CPS-LAI-02 to CPS-LAI-03 Shared Context",
+  "description": "A versioned declaration for correlating upstream cognitive context with a downstream station observation. A declaration is not evidence of physical process validation.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "contractVersion", "sourceCps", "targetCps", "sourceStation", "targetStation",
+    "workpieceId", "operationId", "relatedOperation", "observations", "timestamps",
+    "knowledgeType", "knowledge", "provenance", "evidenceReferences",
+    "dataClassification", "physicalValidationStatus"
+  ],
+  "properties": {
+    "contractVersion": { "const": "1.0.0", "x-field-status": "required" },
+    "sourceCps": { "const": "cpslai2", "x-field-status": "required" },
+    "targetCps": { "const": "cpslai3", "x-field-status": "required" },
+    "sourceStation": { "const": "Joining Station", "x-field-status": "required-pending-physical-confirmation" },
+    "targetStation": { "const": "Sorting Station", "x-field-status": "required-pending-physical-confirmation" },
+    "workpieceId": { "type": "string", "minLength": 1, "x-field-status": "required-for-correlation-pending-lai-confirmation" },
+    "operationId": { "type": "string", "minLength": 1, "x-field-status": "required-source-operation-pending-lai-confirmation" },
+    "relatedOperation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["targetOperationId", "relationshipType", "relevancePurpose"],
+      "properties": {
+        "targetOperationId": { "type": "string", "minLength": 1, "x-field-status": "required-for-correlation-pending-lai-confirmation" },
+        "relationshipType": { "const": "upstream_context_for", "x-field-status": "required-declared-not-physically-validated" },
+        "relevancePurpose": { "const": "sorting_classification_context", "x-field-status": "required-declared-not-physically-validated" }
+      }
+    },
+    "observations": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["source", "target"],
+      "properties": {
+        "source": { "$ref": "#/$defs/observation" },
+        "target": { "$ref": "#/$defs/observation" }
+      }
+    },
+    "timestamps": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["originAt", "sourceObservedAt", "targetObservedAt"],
+      "properties": {
+        "originAt": { "type": "string", "format": "date-time", "x-field-status": "required" },
+        "sourceObservedAt": { "type": "string", "format": "date-time", "x-field-status": "required-pending-clock-validation" },
+        "targetObservedAt": { "type": "string", "format": "date-time", "x-field-status": "required-pending-clock-validation" }
+      }
+    },
+    "knowledgeType": { "const": "COGNITIVE_OEE_SUMMARY", "x-field-status": "required-proposed-contract-vocabulary" },
+    "knowledge": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["learningReady", "metrics", "reasoningState", "predictionState", "recommendationState"],
+      "properties": {
+        "learningReady": { "const": true },
+        "metrics": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["availability", "performance", "quality", "oee"],
+          "properties": {
+            "availability": { "type": "number", "minimum": 0, "maximum": 1 },
+            "performance": { "type": "number", "minimum": 0, "maximum": 1 },
+            "quality": { "type": "number", "minimum": 0, "maximum": 1 },
+            "oee": { "type": "number", "minimum": 0, "maximum": 1 }
+          }
+        },
+        "reasoningState": { "const": "available" },
+        "predictionState": { "const": "generated" },
+        "recommendationState": { "const": "generated" }
+      }
+    },
+    "semanticReference": {
+      "type": ["string", "null"],
+      "minLength": 1,
+      "x-field-status": "optional-pending-confirmed-semantic-identifier; do-not-invent-eclass-irdi"
+    },
+    "provenance": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["producerCps", "producerOrigin", "sourceRecordId", "sourceClassification", "synthetic"],
+      "properties": {
+        "producerCps": { "type": "string", "minLength": 1 },
+        "producerOrigin": { "type": "string", "minLength": 1 },
+        "sourceRecordId": { "type": "string", "minLength": 1 },
+        "sourceClassification": { "type": "string", "minLength": 1 },
+        "synthetic": { "type": "boolean" },
+        "contractRef": { "type": ["string", "null"] },
+        "providerAssetId": { "type": ["string", "null"] }
+      }
+    },
+    "evidenceReferences": {
+      "type": "array",
+      "minItems": 2,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["role", "reference", "classification"],
+        "properties": {
+          "role": { "enum": ["source", "target"] },
+          "reference": { "type": "string", "minLength": 1 },
+          "classification": { "type": "string", "minLength": 1 }
+        }
+      }
+    },
+    "dataClassification": { "enum": ["SYNTHETIC", "EXPERIMENTAL", "PHYSICAL_PENDING", "PHYSICAL_VALIDATED"], "x-field-status": "required" },
+    "physicalValidationStatus": { "enum": ["PENDING_LAI_CONFIRMATION", "CONFIRMED", "REJECTED"], "x-field-status": "required" }
+  },
+  "$defs": {
+    "observation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["workpieceId", "operationId", "evidenceReference"],
+      "properties": {
+        "workpieceId": { "type": "string", "minLength": 1 },
+        "operationId": { "type": "string", "minLength": 1 },
+        "evidenceReference": { "type": "string", "minLength": 1 }
+      }
+    }
+  }
+}

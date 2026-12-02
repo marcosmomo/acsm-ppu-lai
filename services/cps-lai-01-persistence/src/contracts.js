@@ -44,7 +44,8 @@ export function parsePayload(input) {
 }
 
 export function validateMessage(topic, rawPayload, cpsId = 'cpslai1') {
-  if (!TOPICS.includes(topic) && topic !== PPU_TOPIC) return { ok: false, errors: ['unsupported_topic'] };
+  const expectedPpuTopic = `${String(cpsId).toLowerCase()}/ppu/events`;
+  if (!TOPICS.includes(topic) && topic !== expectedPpuTopic) return { ok: false, errors: ['unsupported_topic'] };
   const parsed = parsePayload(rawPayload);
   if (!parsed.ok) return parsed;
   const payload = parsed.payload;
@@ -53,7 +54,7 @@ export function validateMessage(topic, rawPayload, cpsId = 'cpslai1') {
   if (payload.schemaVersion !== undefined && typeof payload.schemaVersion !== 'string') errors.push('invalid_schema_version');
   if (!timestampLike(payload.timestamp)) errors.push('invalid_publication_timestamp');
 
-  if (topic === PPU_TOPIC) {
+  if (topic === expectedPpuTopic) {
     if (payload.schemaVersion !== '1.0') errors.push('unsupported_ppu_schema_version');
     if (!identifier(payload.eventId)) errors.push('invalid_event_id');
     if (!ppuOperations.has(payload.operation)) errors.push('invalid_ppu_operation');

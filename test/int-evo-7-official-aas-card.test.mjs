@@ -94,9 +94,10 @@ test('Plug Phase card imports only sanitized static projection and no operationa
   const component = fs.readFileSync(path.resolve('components/AasFunctionalCapabilitiesPreview.js'), 'utf8');
   const plug = fs.readFileSync(path.resolve('components/PlugFase.js'), 'utf8');
   assert.match(component, /int-evo-7-cpslai1-official-aas-projection\.json/);
-  assert.match(component, /AAS DOCUMENT AVAILABLE — NOT BOUND TO PPU CYCLE/);
-  assert.match(component, /DOCUMENT PREVIEW ONLY/);
-  assert.match(component, /AAS BOUND TO PPU CYCLE/);
+  assert.match(component, /AAS Functional Capabilities/);
+  assert.match(component, /preview\.version/);
+  assert.match(component, /preview\.capabilities\.length/);
+  assert.match(component, /preview\.services/);
   assert.doesNotMatch(component, /node:fs|node:crypto|experimentalAasPreview|fetch\s*\(|EvolutionStore|governanceStore/i);
   assert.match(plug, /<ExperimentalAasCycleDemo cpsId=\{cps\.id\} \/>/);
 });

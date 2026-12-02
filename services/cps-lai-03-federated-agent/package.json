@@ -1,0 +1,13 @@
+{
+  "name": "cps-lai-03-federated-agent",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "experiment": "node --env-file-if-exists=.env.local src/main.mjs",
+    "experiment:n2": "node src/n2-main.mjs",
+    "test": "node --test test/*.test.mjs",
+    "lint": "eslint src test",
+    "build": "node --check src/agent.mjs && node --check src/main.mjs && node --check src/cognitive-integration.mjs && node --check src/n2-main.mjs && node --check src/capture-store.mjs && node --check src/inter-cps-context-evaluator.mjs"
+  }
+}

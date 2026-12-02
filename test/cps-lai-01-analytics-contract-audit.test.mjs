@@ -136,6 +136,7 @@ test('Level 1 HCM persistence signature ignores MQTT-only timestamp churn', () =
   });
   assert.equal(first, next);
   assert.doesNotMatch(analyticsCollector, /knowledge:\s*level1KnowledgePackage,\s*lastUpdate:/);
+  assert.match(analyticsCollector, /deferredEnhancementsReady/);
 });
 
 test('HCM list applies its requested limit before cloning persisted knowledge payloads', () => {

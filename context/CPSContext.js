@@ -9,6 +9,7 @@ import React, {
   useRef,
   useCallback,
 } from 'react';
+import BackendMqttClient from '../lib/acsm/backendMqttClient.mjs';
 import {
   filterContributionRanking,
   filterManagedArrayByCps,
@@ -68,10 +69,40 @@ import {
 } from '../lib/acsm/cpsLifecycleMqtt.mjs';
 import {
   buildCognitiveTemporalPatch,
-  shouldAcceptCognitiveSnapshot,
 } from '../lib/analytics/cognitiveTemporalState.mjs';
+import {
+  buildCognitiveHcmPayload,
+  normalizeLocalIntelligencePayload,
+  shouldAcceptCognitiveSnapshot,
+  validateCognitiveEnvelope,
+} from '../lib/acsm/cognitiveKnowledgeIngestion.mjs';
+import {
+  dispatchFrontendCognitiveKnowledgeRegistration,
+} from '../lib/acsm/cognitiveHcmIngestionOwner.mjs';
+import { calculateSystemAnalytics } from '../lib/acsm/systemAnalyticsCore.mjs';
+import { evaluateBackendSystemAnalytics } from '../lib/acsm/systemAnalyticsSource.mjs';
+import {
+  buildConfirmedPlayAuthorization,
+  hasConfirmedPlayMembership,
+} from '../lib/governance/playPhaseMembership.mjs';
+import { extractAasFunctionalities } from '../lib/acsm/aasFunctionality.mjs';
+import { extractAasAssetDescription } from '../lib/acsm/aasAssetDescription.mjs';
 const CPSContext = createContext(undefined);
 const ACTIVE_ACSM = getActiveAcsmConfig();
+const PPU_EVENT_API = '/api/acsm/ppu-events';
+const PPU_EXECUTION_OPERATIONS = new Set(['play', 'stop', 'maintenance', 'return']);
+const PPU_ENABLED_CPS_IDS = new Set(['cpslai1', 'cpslai2', 'cpslai3']);
+let ppuEvidenceQueue = Promise.resolve();
+const publishPpuExecutionEvidence = (payload) => {
+  if (!PPU_ENABLED_CPS_IDS.has(normalizeCpsId(payload?.cpsId))) return Promise.resolve(null);
+  ppuEvidenceQueue = ppuEvidenceQueue.then(() => fetch(PPU_EVENT_API, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      cache: 'no-store',
+      body: JSON.stringify(payload),
+    }).catch(() => null));
+  return ppuEvidenceQueue;
+};
 const ACSM_TOPICS = ACTIVE_ACSM.topics;
 const LEVEL2_INTELLIGENCE_TOPIC =
   ACSM_TOPICS.level2Intelligence || `${ACTIVE_ACSM.id}/level2/intelligence`;
@@ -510,10 +541,7 @@ export const useCPSContext = () => {
   return context;
 };
 
-const DEFAULT_BROKER_URL =
-  typeof window !== 'undefined' && window.location.protocol === 'https:'
-    ? 'wss://localhost:9001/mqtt'
-    : 'ws://localhost:9001/mqtt';
+const DEFAULT_MQTT_BRIDGE_URL = '/api/acsm/mqtt/stream';
 
 const joinTopic = (base, suffix) =>
   `${String(base).replace(/\/+$/, '')}/${String(suffix).replace(/^\/+/, '')}`;
@@ -1081,98 +1109,6 @@ const normalizeLocalAnalyticsPayload = (payload, topic) => {
         toNumber(source?.features?.avgPressaoGas) ??
         null,
     },
-  };
-};
-
-const buildStatisticsFromTimeSeriesFeatures = (timeSeriesFeatures) => {
-  const summaries =
-    timeSeriesFeatures?.summaries && typeof timeSeriesFeatures.summaries === 'object'
-      ? timeSeriesFeatures.summaries
-      : null;
-
-  if (!summaries) return null;
-
-  const stats = {};
-  const addMetric = (metricKey, outputKey) => {
-    const source = summaries?.[metricKey];
-    if (!source || typeof source !== 'object') return;
-
-    const meanValue = source?.mean ?? null;
-    const medianValue = source?.median ?? null;
-
-    if (meanValue !== null) {
-      stats[`${outputKey}Mean`] = meanValue;
-      stats[`${outputKey}_mean`] = meanValue;
-    }
-
-    if (medianValue !== null) {
-      stats[`${outputKey}Median`] = medianValue;
-      stats[`${outputKey}_median`] = medianValue;
-    }
-  };
-
-  addMetric('oee', 'oee');
-  addMetric('availability', 'availability');
-  addMetric('performance', 'performance');
-  addMetric('quality', 'quality');
-  addMetric('temperature', 'temperature');
-  addMetric('cycleTimeMs', 'cycle');
-
-  if (summaries.current) addMetric('current', 'current');
-  if (summaries.gasPressure) addMetric('gasPressure', 'gasPressure');
-  if (summaries.rpm) addMetric('rpm', 'rpm');
-  if (summaries.torque) addMetric('torque', 'torque');
-
-  return Object.keys(stats).length ? stats : null;
-};
-
-const normalizeLocalIntelligencePayload = (payload, topic) => {
-  const raw = payload && typeof payload === 'object' ? payload : {};
-  const source = raw?.payload && typeof raw.payload === 'object' ? raw.payload : raw;
-  const topicBase = normalizeTopic(topic).split('/')[0] || '';
-  const cpsId = normalizeCpsId(source?.cpsId || source?.baseTopic || raw?.cpsId || topicBase);
-
-  if (!cpsId) return null;
-
-  const learning = source?.learning || source?.analytics?.learning || null;
-  const reasoning = source?.reasoning || source?.analytics?.reasoning || null;
-  const timeSeriesFeatures =
-    source?.timeSeriesFeatures || source?.analytics?.timeSeriesFeatures || null;
-  const statistics =
-    source?.statistics || buildStatisticsFromTimeSeriesFeatures(timeSeriesFeatures);
-  const evidence =
-    source?.evidence ||
-    source?.analytics?.evidence ||
-    learning?.basis ||
-    learning?.evidence ||
-    timeSeriesFeatures?.quickSignals ||
-    null;
-  const recommendation =
-    source?.recommendation ||
-    reasoning?.recommendation ||
-    learning?.recommendation ||
-    source?.acsmHints?.recommendedAction ||
-    null;
-  const prediction =
-    source?.prediction ||
-    source?.forecast ||
-    (Array.isArray(source?.acsmHints?.forecastOEE)
-      ? { forecastOEE: source.acsmHints.forecastOEE }
-      : null);
-
-  return {
-    ...source,
-    cpsId,
-    cpsName: source?.cpsName || raw?.cpsName || cpsId,
-    baseTopic: source?.baseTopic || topicBase,
-    learning,
-    reasoning,
-    statistics,
-    evidence,
-    timeSeriesFeatures,
-    prediction,
-    recommendation,
-    lastUpdate: source?.generatedAt || source?.timestamp || source?.ts || Date.now(),
   };
 };
 
@@ -1917,6 +1853,8 @@ const parseAASCps = (parsed) => {
     '';
 
   const funcionalidades = getFeatureDefinitionsFromAAS(parsed, topic);
+  const aasFunctionalities = extractAasFunctionalities(parsed);
+  const aasAssetDescription = extractAasAssetDescription(parsed);
   const aasSubmodelRefs = (aas?.submodels || [])
     .flatMap((ref) => [
       ref?.value,
@@ -1979,6 +1917,8 @@ const parseAASCps = (parsed) => {
         submodelIdShorts: aasSubmodelIdShorts,
         elementIdShorts: aasElementIdShorts,
       },
+      aasDescription: aasAssetDescription.description,
+      aasDescriptionSource: aasAssetDescription.source,
       maintenance: {
         inProgress: false,
         lastStartTs: null,
@@ -2041,6 +1981,7 @@ const parseAASCps = (parsed) => {
         ),
       },
       funcionalidades,
+      aasFunctionalities,
       status: initialPlayStatus,
     },
   };
@@ -2118,15 +2059,6 @@ const buildSubscriptionTopicsForCps = (cps) => {
     featWildcardWith,
   ].filter(Boolean);
 };
-
-async function loadMqttConnect() {
-  const mod = await import('mqtt');
-  const connect =
-    mod?.connect ||
-    mod?.default?.connect ||
-    (typeof mod?.default === 'function' ? mod.default : undefined);
-  return typeof connect === 'function' ? connect : null;
-}
 
 const emptySystemAnalytics = () => ({
   ts: null,
@@ -3130,7 +3062,7 @@ const buildLevel3MetaKnowledgePackage = ({
   };
 };
 
-export const CPSProvider = ({ children, acsmId, config }) => {
+export const CPSProvider = ({ children, acsmId, config, initialCognitiveHcmIngestionOwner = null, initialSystemAnalyticsSource = 'frontend' }) => {
   const acsmConfig = useMemo(
     () => ({ ...getActiveAcsmConfig(acsmId), ...(config || {}) }),
     [acsmId, config]
@@ -3213,12 +3145,79 @@ export const CPSProvider = ({ children, acsmId, config }) => {
   const cpsLai3StatusCommunicationRef = useRef(null);
   const [alerts, setAlerts] = useState([]);
   const [cpsAnalytics, setCpsAnalyticsState] = useState({});
+  const [cognitiveHcmIngestionOwner, setCognitiveHcmIngestionOwner] = useState(
+    initialCognitiveHcmIngestionOwner
+  );
+  const cognitiveHcmIngestionOwnerRef = useRef(initialCognitiveHcmIngestionOwner);
+  useEffect(() => {
+    let active = true;
+    const loadCognitiveHcmIngestionOwner = async () => {
+      try {
+        const response = await fetch('/api/acsm/cognitive-ingestion-config', { cache: 'no-store' });
+        const payload = await response.json();
+        if (!response.ok || !payload?.ok || !['frontend', 'backend'].includes(payload.cognitiveHcmIngestionOwner)) {
+          throw new Error(payload?.error || 'Invalid cognitive HCM ingestion owner.');
+        }
+        if (active) {
+          cognitiveHcmIngestionOwnerRef.current = payload.cognitiveHcmIngestionOwner;
+          setCognitiveHcmIngestionOwner(payload.cognitiveHcmIngestionOwner);
+        }
+      } catch (error) {
+        if (active) {
+          cognitiveHcmIngestionOwnerRef.current = null;
+          setCognitiveHcmIngestionOwner(null);
+          console.error('Cognitive HCM ingestion owner could not be resolved; frontend persistence is disabled.', error);
+        }
+      }
+    };
+    loadCognitiveHcmIngestionOwner();
+    return () => { active = false; };
+  }, []);
   const [ingestionBuffer, setIngestionBuffer] = useState([]);
   const [systemAnalytics, setSystemAnalytics] = useState(emptySystemAnalytics());
   const [stableSystemAnalytics, setStableSystemAnalytics] = useState(emptySystemAnalytics());
+  const [systemAnalyticsSource] = useState(initialSystemAnalyticsSource);
+  const systemAnalyticsSourceRef = useRef(initialSystemAnalyticsSource);
   const [multiAcsmInputs, setMultiAcsmInputs] = useState(emptyMultiAcsmInputs());
   const [coordinatorSnapshots, setCoordinatorSnapshots] = useState(emptyCoordinatorSnapshots());
   const coordinatorSnapshotsRef = useRef(emptyCoordinatorSnapshots());
+  const [systemicHcmKnowledge, setSystemicHcmKnowledge] = useState({
+    cpsId: 'cpslai1',
+    records: [],
+    distribution: 'disabled',
+  });
+  useEffect(() => {
+    let active = true;
+    const loadSystemicHcmKnowledge = async () => {
+      try {
+        const response = await fetch('/api/hcm/level2?cpsId=cpslai1', { cache: 'no-store' });
+        const payload = await response.json();
+        if (active && response.ok && payload?.ok) {
+          setSystemicHcmKnowledge({
+            cpsId: 'cpslai1',
+            records: Array.isArray(payload.records) ? payload.records : [],
+            distribution: 'disabled',
+            lastUpdatedAt: new Date().toISOString(),
+          });
+        }
+      } catch {
+        // Keep the current local projection; HCM availability must not block CPS operation.
+      }
+    };
+    loadSystemicHcmKnowledge();
+    const timer = setInterval(loadSystemicHcmKnowledge, 60_000);
+    return () => {
+      active = false;
+      clearInterval(timer);
+    };
+  }, []);
+  const localLevel2Intelligence = useMemo(() => {
+    const analytics = stableSystemAnalytics || systemAnalytics;
+    return {
+      ...buildLevel2IntelligencePackage(analytics, acsmConfig),
+      systemicHcmKnowledge,
+    };
+  }, [acsmConfig, stableSystemAnalytics, systemAnalytics, systemicHcmKnowledge]);
   useEffect(() => () => {
     Object.values(telemetryCommunicationTimersRef.current).forEach((timer) => clearTimeout(timer));
     telemetryCommunicationTimersRef.current = {};
@@ -3315,7 +3314,10 @@ export const CPSProvider = ({ children, acsmId, config }) => {
     addedCPSRef.current = addedCPS;
   }, [addedCPS]);
 
-  const playPhaseCPS = useMemo(() => addedCPS.filter(isCpsInPlay), [addedCPS]);
+  const playPhaseCPS = useMemo(
+    () => addedCPS.filter((cps) => isCpsInPlay(cps) && hasConfirmedPlayMembership(cps)),
+    [addedCPS]
+  );
   const playPhaseCPSRef = useRef([]);
   useEffect(() => {
     playPhaseCPSRef.current = playPhaseCPS;
@@ -3405,6 +3407,7 @@ export const CPSProvider = ({ children, acsmId, config }) => {
   }, [cpsAnalytics]);
 
   useEffect(() => {
+    if (systemAnalyticsSource === 'backend') return undefined;
     if (playPhaseCPS.length === 0) {
       const empty = emptySystemAnalytics();
       const emptySignature = JSON.stringify(empty);
@@ -3446,7 +3449,7 @@ export const CPSProvider = ({ children, acsmId, config }) => {
     }, delay);
 
     return () => clearTimeout(timerId);
-  }, [playPhaseCPS.length, stableSystemAnalytics, systemAnalytics]);
+  }, [playPhaseCPS.length, stableSystemAnalytics, systemAnalytics, systemAnalyticsSource]);
 
   const setCpsAnalytics = useCallback((updater) => {
     setCpsAnalyticsState((prev) => {
@@ -3471,11 +3474,39 @@ export const CPSProvider = ({ children, acsmId, config }) => {
   const lastAutoUnplugRef = useRef({});
   const unplugRef = useRef(null);
   const maintenanceReturnRef = useRef({});
+  const ppuCommandContextRef = useRef(new Map());
 
   const featPendingRef = useRef({});
   const featTimerRef = useRef({});
   const featLastEmitRef = useRef({});
   const stableSystemAnalyticsUpdatedAtRef = useRef(0);
+  useEffect(() => {
+    if (systemAnalyticsSource !== 'backend') return undefined;
+    let active = true;
+    const empty = () => {
+      const value = emptySystemAnalytics();
+      setSystemAnalytics(value);
+      setStableSystemAnalytics(value);
+    };
+    const refresh = async () => {
+      try {
+        const response = await fetch('/api/acsm/system-analytics', { cache: 'no-store' });
+        const payload = await response.json();
+        if (!active) return;
+        if (!response.ok || !payload?.ok) { empty(); return; }
+        const evaluation = evaluateBackendSystemAnalytics(payload, {
+          maxAgeMs: Number(process.env.NEXT_PUBLIC_ACSM_SYSTEM_ANALYTICS_MAX_AGE_MS || 30_000),
+        });
+        if (!evaluation.usable) { empty(); return; }
+        setSystemAnalytics(evaluation.analytics);
+        setStableSystemAnalytics(evaluation.analytics);
+        stableSystemAnalyticsUpdatedAtRef.current = Date.now();
+      } catch { if (active) empty(); }
+    };
+    void refresh();
+    const timer = setInterval(refresh, Number(process.env.NEXT_PUBLIC_ACSM_SYSTEM_ANALYTICS_POLL_MS || 5_000));
+    return () => { active = false; clearInterval(timer); };
+  }, [systemAnalyticsSource]);
   const level3ServiceRef = useRef(createLevel3CollaborativeLearningService());
   const level3PublisherRef = useRef(
     createLevel3PublisherService({
@@ -3666,7 +3697,7 @@ export const CPSProvider = ({ children, acsmId, config }) => {
   );
 
   const refreshGovernanceProfile = useCallback(
-    async (cpsId) => {
+    async (cpsId, expectedProfile = null) => {
       const normalizedCpsId = normalizeCpsId(cpsId);
       if (!normalizedCpsId) return null;
 
@@ -3675,13 +3706,49 @@ export const CPSProvider = ({ children, acsmId, config }) => {
           `${GOVERNANCE_API_BASE}/cps/${encodeURIComponent(normalizedCpsId)}`,
           { method: 'GET', cache: 'no-store' }
         );
-        const data = await response.json();
+        if (process.env.NODE_ENV === 'development') {
+          console.info('[Governance] profile API response', {
+            cpsId: normalizedCpsId,
+            status: response.status,
+            ok: response.ok,
+          });
+        }
+        const data = await response.json().catch(() => null);
         if (response.ok) {
           const activeProfile = data?.activeProfile || data?.profile || null;
+          const expectedIdentityComplete = Boolean(
+            expectedProfile?.profileId && expectedProfile?.plugCycleId && expectedProfile?.plugEventId
+          );
+          const identityMatches = !expectedProfile || (
+            expectedIdentityComplete && activeProfile?.profileId === expectedProfile.profileId &&
+            activeProfile?.plugCycleId === expectedProfile.plugCycleId &&
+            activeProfile?.plugEventId === expectedProfile.plugEventId &&
+            activeProfile?.plugCycleStatus === 'ACTIVE'
+          );
+          if (!identityMatches) {
+            throw new Error('Governance Profile identity does not match the active Plug cycle.');
+          }
+          if (process.env.NODE_ENV === 'development' && !activeProfile) {
+            console.error('[Governance] API error', {
+              cpsId: normalizedCpsId,
+              status: response.status,
+              message: 'Governance API returned no active profile.',
+            });
+          }
           applyGovernanceProfileToState(normalizedCpsId, activeProfile);
           return activeProfile;
         }
+        if (process.env.NODE_ENV === 'development') {
+          console.error('[Governance] API error', {
+            cpsId: normalizedCpsId,
+            status: response.status,
+            message: data?.error || data?.message || 'Governance profile request failed.',
+          });
+        }
       } catch (error) {
+        if (process.env.NODE_ENV === 'development') {
+          console.error('[Governance] API error', { cpsId: normalizedCpsId, message: error?.message || error });
+        }
         setLog((prev) => [
           ...prev,
           {
@@ -3697,7 +3764,7 @@ export const CPSProvider = ({ children, acsmId, config }) => {
   );
 
   const approveGovernanceProfile = useCallback(
-    async (cpsId) => {
+    async (cpsId, expectedProfile = null) => {
       const normalizedCpsId = normalizeCpsId(cpsId);
       if (!normalizedCpsId) return false;
 
@@ -3707,12 +3774,17 @@ export const CPSProvider = ({ children, acsmId, config }) => {
           {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ approvedBy: 'human-operator' }),
+            body: JSON.stringify({
+              approvedBy: 'human-operator',
+              profileId: expectedProfile?.profileId || null,
+              plugCycleId: expectedProfile?.plugCycleId || null,
+              plugEventId: expectedProfile?.plugEventId || null,
+            }),
           }
         );
         const data = await response.json();
         if (!response.ok) throw new Error(data?.error || 'Governance approval failed.');
-        const activeProfile = await refreshGovernanceProfile(normalizedCpsId);
+        const activeProfile = await refreshGovernanceProfile(normalizedCpsId, expectedProfile);
         if (activeProfile?.status !== GOVERNANCE_STATUS.APPROVED) {
           throw new Error('Approval saved, but the active profile could not be refreshed.');
         }
@@ -3723,7 +3795,7 @@ export const CPSProvider = ({ children, acsmId, config }) => {
             message: `[GOVERNANCE] ${normalizedCpsId} profile approved by human-operator.`,
           },
         ]);
-        return true;
+        return activeProfile;
       } catch (error) {
         setLog((prev) => [
           ...prev,
@@ -3732,14 +3804,14 @@ export const CPSProvider = ({ children, acsmId, config }) => {
             message: `[GOVERNANCE_ERROR] ${error?.message || error}`,
           },
         ]);
-        return false;
+        throw error;
       }
     },
     [refreshGovernanceProfile]
   );
 
   const updateGovernanceProfile = useCallback(
-    async (cpsId, policies) => {
+    async (cpsId, policies, expectedProfile = null) => {
       const normalizedCpsId = normalizeCpsId(cpsId);
       if (!normalizedCpsId) return null;
 
@@ -3753,6 +3825,9 @@ export const CPSProvider = ({ children, acsmId, config }) => {
               updatePolicies: true,
               policies,
               updatedBy: 'human-operator',
+              profileId: expectedProfile?.profileId || null,
+              plugCycleId: expectedProfile?.plugCycleId || null,
+              plugEventId: expectedProfile?.plugEventId || null,
             }),
           }
         );
@@ -3785,7 +3860,7 @@ export const CPSProvider = ({ children, acsmId, config }) => {
   );
 
   const rejectGovernanceProfile = useCallback(
-    async (cpsId) => {
+    async (cpsId, expectedProfile = null) => {
       const normalizedCpsId = normalizeCpsId(cpsId);
       if (!normalizedCpsId) return false;
 
@@ -3795,7 +3870,12 @@ export const CPSProvider = ({ children, acsmId, config }) => {
           {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ rejectedBy: 'human-operator' }),
+            body: JSON.stringify({
+              rejectedBy: 'human-operator',
+              profileId: expectedProfile?.profileId || null,
+              plugCycleId: expectedProfile?.plugCycleId || null,
+              plugEventId: expectedProfile?.plugEventId || null,
+            }),
           }
         );
         const data = await response.json();
@@ -3808,7 +3888,7 @@ export const CPSProvider = ({ children, acsmId, config }) => {
             message: `[GOVERNANCE] ${normalizedCpsId} profile rejected by human-operator.`,
           },
         ]);
-        return true;
+        return data.profile;
       } catch (error) {
         setLog((prev) => [
           ...prev,
@@ -3817,7 +3897,7 @@ export const CPSProvider = ({ children, acsmId, config }) => {
             message: `[GOVERNANCE_ERROR] ${error?.message || error}`,
           },
         ]);
-        return false;
+        throw error;
       }
     },
     [applyGovernanceProfileToState]
@@ -4050,12 +4130,21 @@ export const CPSProvider = ({ children, acsmId, config }) => {
     }
   }, []);
 
-  const requestLifecyclePlayGate = useCallback(async (cps) => {
+  const requestLifecyclePlayGate = useCallback(async (cps, expectedProfile = null) => {
     const cpsId = normalizeCpsId(cps?.id || cps?.cpsId);
+    const profile = expectedProfile || cps?.governanceProfile || governanceProfilesRef.current[cpsId] || null;
     try {
       const response = await fetch(
         `${GOVERNANCE_API_BASE}/cps/${encodeURIComponent(cpsId)}/play-gate`,
-        { method: 'POST', headers: { 'Content-Type': 'application/json' } }
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            profileId: profile?.profileId || null,
+            plugCycleId: profile?.plugCycleId || null,
+            plugEventId: profile?.plugEventId || null,
+          }),
+        }
       );
       const result = await response.json();
       if (!response.ok || result?.ok !== true) {
@@ -4198,361 +4287,59 @@ export const CPSProvider = ({ children, acsmId, config }) => {
   const runSystemAnalytics = useCallback(() => {
     const store = knowledgeStoreRef.current;
     const registrySnapshot = registryRef.current || {};
-    const globalCpsMetrics = buildGlobalCpsMetrics(store, registrySnapshot);
-    const cpsEntries = Object.values(store.cps || {}).filter(
-      (entry) =>
-        keepManagedValue(entry?.cpsId || entry?.baseTopic, ACTIVE_ACSM) &&
-        isKnowledgeEntryInPlay(entry, registrySnapshot)
-    );
-
-    if (!cpsEntries.length) {
-      const empty = emptySystemAnalytics();
-      stableSystemAnalyticsUpdatedAtRef.current = 0;
-      setSystemAnalytics(empty);
-      setStableSystemAnalytics(empty);
-      return empty;
-    }
-
-    const latest = cpsEntries.map((c) => getLatestPlaySnapshot(c)).filter(Boolean);
-
-    if (!latest.length) {
-      const empty = emptySystemAnalytics();
-      stableSystemAnalyticsUpdatedAtRef.current = 0;
-      setSystemAnalytics(empty);
-      setStableSystemAnalytics(empty);
-      return empty;
-    }
-
-    const globalOEE = {
-      availability: nullableMean(latest.map((x) => x?.oee?.availability)),
-      performance: nullableMean(latest.map((x) => x?.oee?.performance)),
-      quality: nullableMean(latest.map((x) => x?.oee?.quality)),
-      oee: nullableMean(
-        latest.map((x) => x?.oee?.oee ?? x?.oee?.value ?? x?.oee?.current ?? x?.oee)
+    const result = calculateSystemAnalytics({
+      knowledgeStore: store,
+      registry: registrySnapshot,
+      playStates: Object.fromEntries(
+        Object.entries(registrySnapshot).map(([id, cps]) => [id, getCpsLifecyclePhase(cps)])
       ),
-    };
-    const eligibleCpsIds = latest.map((snap) => snap.cpsId).filter(Boolean).sort();
-    const sameEligiblePopulation = (snapshot) => {
-      const ids = Array.isArray(snapshot?.participantCpsIds)
-        ? snapshot.participantCpsIds.filter(Boolean).sort()
-        : [];
-      return (
-        ids.length === eligibleCpsIds.length &&
-        ids.every((id, index) => id === eligibleCpsIds[index])
-      );
-    };
-
-    const criticalityRanking = filterContributionRanking(
-      latest.map((snap) => ({
-        cpsId: snap.cpsId,
-        cpsName: snap.cpsName,
-        baseTopic: snap.baseTopic,
-        dominantLoss:
-          snap?.reasoning?.dominantLoss ??
-          snap?.reasoning?.dominantLossNow ??
-          snap?.learning?.dominantLoss ??
-          null,
-        score: computeCriticalityFromSnapshot(snap),
-      }))
-      .sort((a, b) => b.score - a.score),
-    ACTIVE_ACSM
-  );
-
-    const criticalCPS = criticalityRanking[0] || null;
-
-    let bottleneck = null;
-    latest.forEach((snap) => {
-      const cycle = toNumber(snap?.operationalData?.cycleTimeMs, -1);
-      if (cycle < 0) return;
-      if (!bottleneck || cycle > bottleneck.cycleTimeMs) {
-        bottleneck = {
-          cpsId: snap.cpsId,
-          cpsName: snap.cpsName,
-          cycleTimeMs: cycle,
-          reason: 'highest_cycle_time',
-        };
-      }
-    });
-
-    const cycles = latest
-      .map((x) => toNumber(x?.operationalData?.cycleTimeMs))
-      .filter((x) => Number.isFinite(x) && x > 0);
-
-    const synchronizationIssue =
-      cycles.length >= 2 ? Math.max(...cycles) / Math.min(...cycles) > 1.5 : false;
-
-    const oees = latest
-      .map((x) => toNumber(x?.oee?.oee ?? x?.oee?.value ?? x?.oee?.current ?? x?.oee))
-      .filter((x) => Number.isFinite(x));
-
-    const cascadeEffect =
-      oees.length >= 2
-        ? Math.max(...oees) - Math.min(...oees) < 0.08 && mean(oees) < 0.75
-        : false;
-
-    const dominantLosses = normalizeManagedArrayEntries(latest.map((snap) => {
-      const availabilityLoss = Math.max(0, 1 - (toNumber(snap?.oee?.availability, 0) || 0));
-      const performanceLoss = Math.max(0, 1 - (toNumber(snap?.oee?.performance, 0) || 0));
-      const qualityLoss = Math.max(0, 1 - (toNumber(snap?.oee?.quality, 0) || 0));
-
-      const dominantDimension =
-        availabilityLoss >= performanceLoss && availabilityLoss >= qualityLoss
-          ? 'availability'
-          : performanceLoss >= availabilityLoss && performanceLoss >= qualityLoss
-            ? 'performance'
-            : 'quality';
-
-      return {
-        cpsId: snap.cpsId,
-        cpsName: snap.cpsName,
-        availabilityLoss: Number(availabilityLoss.toFixed(4)),
-        performanceLoss: Number(performanceLoss.toFixed(4)),
-        qualityLoss: Number(qualityLoss.toFixed(4)),
-        dominantDimension,
-      };
-    }));
-
-    const recentSnapshots = (store.system.snapshots || []).filter(sameEligiblePopulation);
-    const predictedGlobalOEE =
-      recentSnapshots.length >= 1
-        ? (() => {
-            const last = toNumber(recentSnapshots.at(-1)?.globalOEE?.oee, globalOEE.oee);
-            if (last === null) return null;
-            const prev = toNumber(recentSnapshots.at(-2)?.globalOEE?.oee, last);
-            return Number(Math.max(0, Math.min(1, last + (last - prev))).toFixed(4));
-          })()
-        : null;
-
-    const learnedPattern = classifyGlobalPattern(
-      globalOEE.oee,
-      cascadeEffect,
-      synchronizationIssue
-    );
-
-    const riskLevel = inferRiskLevel(
-      globalOEE.oee,
-      predictedGlobalOEE,
-      criticalCPS?.score || 0,
-      cascadeEffect
-    );
-
-    let confidence = 0.6;
-    if (latest.length >= 3) confidence += 0.1;
-    if (predictedGlobalOEE !== null) confidence += 0.1;
-    if (criticalCPS?.score >= 0.4) confidence += 0.1;
-    if (cascadeEffect || synchronizationIssue) confidence += 0.1;
-    confidence = Number(Math.min(0.95, confidence).toFixed(2));
-
-    const bottleneckMigrating =
-      recentSnapshots.length >= 2
-        ? new Set(
-            recentSnapshots
-              .slice(-3)
-              .map((s) => s?.bottleneck?.cpsId)
-              .filter(Boolean)
-          ).size > 1
-        : false;
-
-    const recommendation = criticalCPS?.cpsId
-      ? riskLevel === 'high'
-        ? `Prioritize intervention on ${criticalCPS.cpsId} and inspect dominant losses affecting the global OEE.`
-        : synchronizationIssue
-          ? 'Adjust synchronization between CPS and review handoff timing between assets.'
-          : bottleneck?.cpsId
-            ? `Monitor ${bottleneck.cpsId} as the current bottleneck and rebalance workload if possible.`
-            : 'Maintain current coordination and continue monitoring.'
-      : 'Collect more data for system-level recommendation.';
-
-    const explanation =
-      `Global OEE is ${(globalOEE.oee * 100).toFixed(1)}%. ` +
-      `${criticalCPS?.cpsId ? `${criticalCPS.cpsId} is currently the most critical CPS. ` : ''}` +
-      `${bottleneck?.cpsId ? `${bottleneck.cpsId} acts as the current bottleneck. ` : ''}` +
-      `${cascadeEffect ? 'There are signs of possible cascade effect across CPS. ' : ''}` +
-      `${synchronizationIssue ? 'Cycle mismatch suggests poor synchronization between assets. ' : ''}` +
-      `Learned pattern: ${learnedPattern}. Risk level: ${riskLevel}.`;
-
-    const analytics = normalizeSystemAnalytics({
-      ts: nowTs(),
-      cpsCount: latest.length,
-      globalOEE,
-      criticalCPS,
-      criticalityRanking,
-      bottleneck,
-      cascadeEffect,
-      synchronizationIssue,
-      bottleneckMigrating,
-      dominantLosses,
-      learnedPattern,
-      predictedGlobalOEE,
-      riskLevel,
-      confidence,
-      recommendation,
-      explanation,
-      coordinatorOutput: {
-        globalOEE: globalOEE.oee,
-        dominantLosses,
-        criticalCPS: criticalCPS?.cpsId || null,
-        learnedPattern,
-        predictedRisk: riskLevel,
-        recommendation,
-        confidence,
-        explanation,
+      oeeState: Object.fromEntries(
+        Object.entries(store.cps || {}).map(([id, entry]) => [id, entry?.history?.at?.(-1)?.oee || null])
+      ),
+      systemHistory: store.system,
+      activeAcsm: ACTIVE_ACSM,
+      limits: {
+        maxSystemSnapshots: MAX_SYSTEM_SNAPSHOTS,
+        maxSystemLearningHistory: MAX_SYSTEM_LEARNING_HISTORY,
       },
     });
 
-    store.system.snapshots = clampArray(
-      [
-        ...store.system.snapshots,
-        {
-          ts: analytics.ts,
-          globalOEE,
-          criticalCPS,
-          bottleneck,
-          participantCpsIds: eligibleCpsIds,
-          cpsCount: eligibleCpsIds.length,
-          cascadeEffect,
-          synchronizationIssue,
-          learnedPattern,
-          riskLevel,
-        },
-      ],
-      MAX_SYSTEM_SNAPSHOTS
-    );
-
-    store.system.learningHistory = clampArray(
-      [
-        ...(store.system.learningHistory || []),
-        {
-          ts: analytics.ts,
-          systemOEE: globalOEE.oee,
-          systemAvailability: globalOEE.availability,
-          systemPerformance: globalOEE.performance,
-          systemQuality: globalOEE.quality,
-          cpsMetrics: globalCpsMetrics,
-        },
-      ],
-      MAX_SYSTEM_LEARNING_HISTORY
-    );
-
-    const systemLearning = normalizeSystemAnalytics(buildSystemLearning(store.system.learningHistory));
-
-    analytics.learningState = systemLearning.learningState;
-    analytics.learningPattern = systemLearning.learningPattern;
-    analytics.globalDriftScore = systemLearning.globalDriftScore;
-    analytics.predictedSystemOEE = systemLearning.predictedSystemOEE;
-    analytics.dominantChronicLoss = systemLearning.dominantChronicLoss;
-    analytics.cpsContributionRanking = systemLearning.cpsContributionRanking;
-    analytics.recommendation = systemLearning.recommendation || analytics.recommendation;
-    analytics.confidence = systemLearning.confidence;
-    analytics.derivedLearning = systemLearning.derivedLearning;
-    analytics.systemEvidence = systemLearning.systemEvidence;
-    analytics.learningConsensus = systemLearning.learningConsensus;
-    analytics.fleetDriftIndex = systemLearning.fleetDriftIndex;
-    analytics.fleetAnomalyIndex = systemLearning.fleetAnomalyIndex;
-    analytics.stabilityIndex = systemLearning.stabilityIndex;
-    analytics.supportingSignals = systemLearning.supportingSignals;
-    analytics.riskDrivers = systemLearning.riskDrivers;
-    analytics.historySummary = systemLearning.historySummary;
-
-    const systemIntelligence = buildSystemIntelligence({
-      latest,
-      globalOEE,
-      criticalityRanking: analytics.criticalityRanking,
-      criticalCPS: analytics.criticalCPS,
-      dominantLosses: analytics.dominantLosses,
-      learnedPattern: analytics.learningPattern || learnedPattern,
-      riskLevel: analytics.riskLevel || riskLevel,
-      confidence: analytics.confidence,
-      systemLearning,
-      cascadeEffect,
-      synchronizationIssue,
-      predictedGlobalOEE: analytics.predictedSystemOEE ?? predictedGlobalOEE,
-    });
-
-    analytics.systemLearningModel = systemIntelligence.systemLearningModel;
-    analytics.systemEvidenceList = systemIntelligence.systemEvidence;
-    analytics.systemCausality = systemIntelligence.systemCausality;
-    analytics.criticalityRanking = systemIntelligence.criticalityRanking;
-    analytics.criticality = systemIntelligence.criticalityRanking;
-    analytics.systemAnomaly = systemIntelligence.systemAnomaly;
-    analytics.systemForecast = systemIntelligence.systemForecast;
-    analytics.systemReasoning = systemIntelligence.systemReasoning;
-    analytics.reasoning = {
-      ...(analytics.reasoning || {}),
-      ...systemIntelligence.systemReasoning,
-      supportingEvidence: systemIntelligence.systemEvidence,
-      systemCausality: systemIntelligence.systemCausality,
-      systemLearningModel: systemIntelligence.systemLearningModel,
-      systemForecast: systemIntelligence.systemForecast,
-    };
-    analytics.trend = systemIntelligence.trend;
-    analytics.recommendation =
-      systemIntelligence.systemReasoning?.recommendation || analytics.recommendation;
-    analytics.systemEvidence = {
-      ...(analytics.systemEvidence || {}),
-      narrative: systemIntelligence.systemEvidence,
-    };
-
-    analytics.coordinatorOutput = {
-      ...(analytics.coordinatorOutput || {}),
-      learningState: analytics.learningState,
-      learningPattern: analytics.learningPattern,
-      globalDriftScore: analytics.globalDriftScore,
-      predictedSystemOEE: analytics.predictedSystemOEE,
-      dominantChronicLoss: analytics.dominantChronicLoss,
-      confidence: analytics.confidence,
-      recommendation: analytics.recommendation,
-      systemLearningModel: analytics.systemLearningModel,
-      systemEvidence: analytics.systemEvidenceList,
-      systemCausality: analytics.systemCausality,
-      criticalityRanking: analytics.criticalityRanking,
-      systemAnomaly: analytics.systemAnomaly,
-      systemForecast: analytics.systemForecast,
-      systemReasoning: analytics.systemReasoning,
-    };
+    store.system = result.systemHistory;
+    const analytics = result.analytics;
+    if (result.empty) {
+      stableSystemAnalyticsUpdatedAtRef.current = 0;
+      setSystemAnalytics(analytics);
+      setStableSystemAnalytics(analytics);
+      return analytics;
+    }
 
     setSystemAnalytics((prev) => ({
       ...prev,
       ...analytics,
-      systemEvidence:
-        analytics.systemEvidence && Object.keys(analytics.systemEvidence).length
-          ? analytics.systemEvidence
-          : prev.systemEvidence || {},
-      actionPlan:
-        analytics.actionPlan && Object.keys(analytics.actionPlan).length
-          ? analytics.actionPlan
-          : prev.actionPlan || {},
-      systemState:
-        analytics.systemState && Object.keys(analytics.systemState).length
-          ? analytics.systemState
-          : prev.systemState || {},
+      systemEvidence: Object.keys(analytics.systemEvidence || {}).length
+        ? analytics.systemEvidence : prev.systemEvidence || {},
+      actionPlan: Object.keys(analytics.actionPlan || {}).length
+        ? analytics.actionPlan : prev.actionPlan || {},
+      systemState: Object.keys(analytics.systemState || {}).length
+        ? analytics.systemState : prev.systemState || {},
       supportingSignals: analytics.supportingSignals || [],
       riskDrivers: analytics.riskDrivers || [],
       coordinationMode: analytics.coordinationMode ?? prev.coordinationMode ?? null,
       crossCpsPatterns: analytics.crossCpsPatterns || [],
-      riskSummary:
-        analytics.riskSummary && Object.keys(analytics.riskSummary).length
-          ? analytics.riskSummary
-          : prev.riskSummary || {},
+      riskSummary: Object.keys(analytics.riskSummary || {}).length
+        ? analytics.riskSummary : prev.riskSummary || {},
       recommendedFocus: analytics.recommendedFocus ?? prev.recommendedFocus ?? null,
       learningConsensus: analytics.learningConsensus ?? prev.learningConsensus ?? null,
       fleetAnomalyIndex: analytics.fleetAnomalyIndex ?? prev.fleetAnomalyIndex ?? null,
       fleetDriftIndex: analytics.fleetDriftIndex ?? prev.fleetDriftIndex ?? null,
       stabilityIndex: analytics.stabilityIndex ?? prev.stabilityIndex ?? null,
-      derivedLearning:
-        analytics.derivedLearning && Object.keys(analytics.derivedLearning).length
-          ? analytics.derivedLearning
-          : prev.derivedLearning || {},
-      predictedRisk:
-        analytics.predictedRisk && Object.keys(analytics.predictedRisk).length
-          ? analytics.predictedRisk
-          : prev.predictedRisk || {},
-      historySummary:
-        analytics.historySummary && Object.keys(analytics.historySummary).length
-          ? analytics.historySummary
-          : prev.historySummary || {},
+      derivedLearning: Object.keys(analytics.derivedLearning || {}).length
+        ? analytics.derivedLearning : prev.derivedLearning || {},
+      predictedRisk: Object.keys(analytics.predictedRisk || {}).length
+        ? analytics.predictedRisk : prev.predictedRisk || {},
+      historySummary: Object.keys(analytics.historySummary || {}).length
+        ? analytics.historySummary : prev.historySummary || {},
     }));
-
     return analytics;
   }, []);
 
@@ -5291,6 +5078,22 @@ export const CPSProvider = ({ children, acsmId, config }) => {
         currentPhase: 'maintenance',
       };
 
+      if (PPU_ENABLED_CPS_IDS.has(normalizeCpsId(cpsRef.id))) {
+        const common = {
+          cpsId: cpsRef.id,
+          operation: 'MAINTENANCE',
+          transitionId: entry.id,
+          correlationId: entry.id,
+          previousState: entry.previousPhase,
+          occurredAt: new Date(ts).toISOString(),
+          actor: { id: payload?.source || ACTIVE_ACSM.code, type: 'SYSTEM' },
+          source: payload?.source || 'CPS_LAI_01',
+          evidence: { reason: payload?.reason || null, explicitOperationalState: true },
+        };
+        void publishPpuExecutionEvidence({ ...common, result: 'REQUESTED', newState: null });
+        void publishPpuExecutionEvidence({ ...common, result: 'COMPLETED', newState: 'maintenance' });
+      }
+
       appendRegistryHistory(cpsRef, entry);
       persistPlugEvent({
         id: entry.id,
@@ -5987,8 +5790,10 @@ export const CPSProvider = ({ children, acsmId, config }) => {
           ]);
         }
 
-        const analytics = runSystemAnalytics();
-        publishLevel3LocalContribution(analytics);
+        const analytics = systemAnalyticsSourceRef.current === 'frontend'
+          ? runSystemAnalytics()
+          : null;
+        if (analytics) publishLevel3LocalContribution(analytics);
         return;
       }
 
@@ -5996,6 +5801,7 @@ export const CPSProvider = ({ children, acsmId, config }) => {
         const normalized = normalizeLocalIntelligencePayload(parsed, topic);
 
         if (!normalized?.cpsId) return;
+        if (!validateCognitiveEnvelope(normalized, topic).valid) return;
 
         const existingAnalytics = cpsAnalyticsRef.current?.[normalized.cpsId] || {};
         const cognitiveTimestamp = parsed?.ts ?? parsed?.timestamp ?? normalized?.lastUpdate;
@@ -6073,53 +5879,11 @@ export const CPSProvider = ({ children, acsmId, config }) => {
           },
           incomingTimestamp: cognitiveTimestamp,
         }));
-        const knowledgeRegistrationPayload = {
-          cpsId: normalized.cpsId,
-          source: normalized?.reasoning ? 'reasoning' : normalized?.learning ? 'learning' : 'cps',
-          timestamp: normalized?.timestamp || normalized?.lastUpdate || new Date().toISOString(),
-          originalKnowledge: {
-            learning: normalized?.learning || null,
-            reasoning: normalized?.reasoning || null,
-            evidence: baselineEvidence || normalized?.evidence || null,
-            recommendation:
-              normalized?.recommendation ||
-              normalized?.reasoning?.recommendation ||
-              normalized?.learning?.recommendation ||
-              null,
-            pattern:
-              normalized?.learning?.pattern ||
-              normalized?.learning?.learned ||
-              normalized?.learningPattern ||
-              null,
-            dominantLoss:
-              normalized?.reasoning?.dominantLoss ||
-              normalized?.reasoning?.dominantLossNow ||
-              null,
-            probableCause: normalized?.reasoning?.probableCause || null,
-            forecast: normalized?.forecast || normalized?.prediction || null,
-            anomaly: normalized?.anomaly || null,
-            drift: normalized?.learning?.driftScore ?? normalized?.driftScore ?? null,
-            governableAction:
-              normalized?.governableAction ||
-              normalized?.reasoning?.governableAction ||
-              normalized?.learning?.governableAction ||
-              null,
-            variation:
-              normalized?.variation ??
-              normalized?.reasoning?.variation ??
-              normalized?.learning?.variation ??
-              null,
-            requestedValue:
-              normalized?.requestedValue ??
-              normalized?.reasoning?.requestedValue ??
-              normalized?.learning?.requestedValue ??
-              null,
-            unit: normalized?.unit || normalized?.reasoning?.unit || normalized?.learning?.unit || null,
-            ...(normalized.cpsId === 'cpslai1'
-              ? { provenance: buildCpsLai1CognitiveProvenance(normalized) }
-              : {}),
-          },
-        };
+        const knowledgeRegistrationPayload = buildCognitiveHcmPayload({
+          normalized,
+          topic,
+          baselineEvidence,
+        });
         const governableRecommendation = extractGovernableRecommendation({
           ...normalized,
           ...nextAnalytics,
@@ -6138,10 +5902,15 @@ export const CPSProvider = ({ children, acsmId, config }) => {
               unit: governableRecommendation.unit,
               recommendation: governableRecommendation.recommendation || normalized?.reasoning?.recommendation || normalized?.recommendation,
             });
-            await registerHcmKnowledgeItem({
-              ...knowledgeRegistrationPayload,
-              episodeId,
+            const registration = dispatchFrontendCognitiveKnowledgeRegistration({
+              owner: cognitiveHcmIngestionOwnerRef.current,
+              registerKnowledge: registerHcmKnowledgeItem,
+              payload: {
+                ...knowledgeRegistrationPayload,
+                episodeId,
+              },
             });
+            if (registration.dispatched) await registration.result;
             checkGovernanceAction({
               cpsId: normalized.cpsId,
               action: governableRecommendation.action,
@@ -6155,7 +5924,11 @@ export const CPSProvider = ({ children, acsmId, config }) => {
             });
           })();
         } else {
-          registerHcmKnowledgeItem(knowledgeRegistrationPayload);
+          dispatchFrontendCognitiveKnowledgeRegistration({
+            owner: cognitiveHcmIngestionOwnerRef.current,
+            registerKnowledge: registerHcmKnowledgeItem,
+            payload: knowledgeRegistrationPayload,
+          });
         }
 
         setCpsAnalyticsState((prev) => {
@@ -6192,7 +5965,9 @@ export const CPSProvider = ({ children, acsmId, config }) => {
           ts: normalized?.ts || Date.now(),
         });
 
-        const analytics = runSystemAnalytics();
+        const analytics = systemAnalyticsSourceRef.current === 'frontend'
+          ? runSystemAnalytics()
+          : null;
 
         pushSystemEvent({
           ts: normalized?.ts || Date.now(),
@@ -6203,7 +5978,7 @@ export const CPSProvider = ({ children, acsmId, config }) => {
           payload: analytics?.coordinatorOutput || null,
         });
 
-        publishLevel3LocalContribution(analytics);
+        if (analytics) publishLevel3LocalContribution(analytics);
 
         return;
       }
@@ -6409,42 +6184,52 @@ export const CPSProvider = ({ children, acsmId, config }) => {
             asset,
           }),
         });
-        const result = await response.json();
+        const responseBody = await response.text();
+        let result = null;
+        if (responseBody) {
+          try {
+            result = JSON.parse(responseBody);
+          } catch {
+            throw new Error(`Plug returned invalid JSON (HTTP ${response.status}).`);
+          }
+        }
+        if (!result) {
+          throw new Error(`Plug returned an empty response (HTTP ${response.status}).`);
+        }
         if (!response.ok || !result?.ok) {
           throw new Error(result?.error || result?.reason || `Plug failed (HTTP ${response.status}).`);
         }
 
-        const [governanceResponse, plugResponse] = await Promise.all([
-          fetch(`${GOVERNANCE_API_BASE}/cps/${encodeURIComponent(cps.id)}`, { cache: 'no-store' }),
-          fetch('/api/acsm/plug', { cache: 'no-store' }),
-        ]);
-        const [governanceData, plugState] = await Promise.all([
-          governanceResponse.json(),
-          plugResponse.json(),
-        ]);
-        const activeProfile = governanceData?.activeProfile || governanceData?.profile || null;
-        const snapshotProfile = plugState?.assets?.find((item) =>
-          normalizeCpsId(item?.cps?.cpsId || item?.cps?.id) === normalizeCpsId(cps.id)
-        )?.governance?.activeProfile;
-        if (
-          !governanceResponse.ok || !plugResponse.ok ||
-          activeProfile?.profileId !== result.activeProfile?.profileId ||
-          snapshotProfile?.profileId !== result.activeProfile?.profileId ||
-          activeProfile?.status !== GOVERNANCE_STATUS.PENDING_APPROVAL ||
-          snapshotProfile?.status !== GOVERNANCE_STATUS.PENDING_APPROVAL
-        ) {
-          throw new Error('Plug profile mismatch between action response, Governance API and Plug snapshot.');
+        const plugResponse = await fetch('/api/acsm/plug', { cache: 'no-store' });
+        const plugState = await plugResponse.json();
+        const activeProfile = result.activeProfile;
+        const identityMatches = activeProfile?.profileId === result.profileId &&
+          activeProfile?.plugCycleId === result.plugCycleId &&
+          activeProfile?.plugEventId === result.plugEventId;
+        if (!plugResponse.ok || !activeProfile || activeProfile.status !== GOVERNANCE_STATUS.PENDING_APPROVAL ||
+            activeProfile.plugCycleStatus !== 'ACTIVE' || !identityMatches) {
+          throw new Error('Plug did not return the correlated pending Governance Profile.');
         }
-
-        applyGovernanceProfileToState(cps.id, activeProfile);
         patchRegistryCps(cps, {
           lifecyclePhase: 'plug',
           lifecycle: lifecycleWithPhase(cps, 'plug'),
           governanceProfile: activeProfile,
           governanceStatus: activeProfile.status,
         });
+        applyGovernanceProfileToState(cps.id, activeProfile);
         publishCpsLai1LifecyclePhase(cps, 'plug');
-        return { ok: true, cpsId: cps.id, lifecyclePhase: 'plug', activeProfile, state: plugState };
+        return {
+          ok: true,
+          cpsId: result.cpsId || cps.id,
+          lifecyclePhase: 'plug',
+          plugCycleId: result.plugCycleId,
+          plugEventId: result.plugEventId,
+          profileId: result.profileId,
+          profileCreated: result.profileCreated === true,
+          idempotent: result.idempotent === true,
+          activeProfile,
+          state: plugState,
+        };
       } catch (error) {
         setLog((prev) => [...prev, {
           time: new Date().toLocaleTimeString(),
@@ -6535,6 +6320,14 @@ export const CPSProvider = ({ children, acsmId, config }) => {
       if (!mqttClient || !cps?.topic) return false;
 
       const cmdTopic = joinTopic(cps.topic, COMMAND_TOPIC_SUFFIX);
+      const normalizedAction = String(action || '').trim().toLowerCase();
+      const commandCpsId = normalizeCpsId(cps.id);
+      const commandId = PPU_ENABLED_CPS_IDS.has(commandCpsId) && PPU_EXECUTION_OPERATIONS.has(normalizedAction)
+        ? `${commandCpsId}-${normalizedAction}-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`
+        : null;
+      const previousState = canonicalOperationMode(
+        cps?.operationalState ?? cps?.globalState?.state ?? cps?.operationalData?.operationMode
+      ) || null;
 
       const payload = {
         type: 'lifecycle_command',
@@ -6547,12 +6340,51 @@ export const CPSProvider = ({ children, acsmId, config }) => {
         lifecycleBaseTopic: cps.lifecycle?.baseTopic || cps.topic,
         ts: Date.now(),
         source: ACTIVE_ACSM.code,
+        ...(commandId ? { commandId } : {}),
       };
 
       try {
+        if (commandId) {
+          ppuCommandContextRef.current.set(commandId, {
+            operation: normalizedAction,
+            previousState,
+            requestedAt: new Date(payload.ts).toISOString(),
+          });
+          void publishPpuExecutionEvidence({
+            cpsId: cps.id,
+            operation: normalizedAction.toUpperCase(),
+            result: 'REQUESTED',
+            transitionId: commandId,
+            correlationId: commandId,
+            commandId,
+            previousState,
+            newState: null,
+            occurredAt: new Date(payload.ts).toISOString(),
+            actor: { id: ACTIVE_ACSM.code, type: 'SYSTEM' },
+            source: 'ACSM',
+            evidence: { commandTopic: cmdTopic },
+          });
+        }
         mqttClient.publish(cmdTopic, JSON.stringify(payload), {
           qos: 1,
           retain: false,
+        }, (error) => {
+          if (!error || !commandId) return;
+          ppuCommandContextRef.current.delete(commandId);
+          void publishPpuExecutionEvidence({
+            cpsId: cps.id,
+            operation: normalizedAction.toUpperCase(),
+            result: 'FAILED',
+            transitionId: commandId,
+            correlationId: commandId,
+            commandId,
+            previousState,
+            newState: null,
+            occurredAt: new Date().toISOString(),
+            actor: { id: ACTIVE_ACSM.code, type: 'SYSTEM' },
+            source: 'ACSM',
+            evidence: { failure: error.message, stage: 'MQTT_COMMAND_PUBLICATION' },
+          });
         });
 
         setLog((prev) => [
@@ -6729,6 +6561,23 @@ export const CPSProvider = ({ children, acsmId, config }) => {
       const completedTs = payload?.ts || Date.now();
       publishCpsLai1LifecyclePhase(governedCps, 'return');
 
+      if (PPU_ENABLED_CPS_IDS.has(normalizeCpsId(governedCps.id))) {
+        const transitionId = `${governedCps.id}-return-${completedTs}`;
+        const common = {
+          cpsId: governedCps.id,
+          operation: 'RETURN',
+          transitionId,
+          correlationId: transitionId,
+          previousState: canonicalOperationMode(governedCps.operationalState) || 'maintenance',
+          occurredAt: new Date(completedTs).toISOString(),
+          actor: { id: payload?.source || governedCps.id, type: 'SYSTEM' },
+          source: payload?.source || 'CPS_LAI_01',
+          evidence: { updateType: payload?.type || 'update_functions', explicitCompletion: true },
+        };
+        void publishPpuExecutionEvidence({ ...common, result: 'REQUESTED', newState: null });
+        void publishPpuExecutionEvidence({ ...common, result: 'COMPLETED', newState: 'running' });
+      }
+
       const maintenanceCompletedEntry = {
         id: `${cpsObj.id}-maintenance-complete-${completedTs}`,
         type: payload?.type || 'update_functions',
@@ -6897,25 +6746,15 @@ export const CPSProvider = ({ children, acsmId, config }) => {
 
     const start = async () => {
       try {
-        const connect = await loadMqttConnect();
-        if (!connect) {
-          pushMqttLog('[MQTT_ERROR] Could not load mqtt connect(). Recommend mqtt@^5.');
-          return;
-        }
+        client = new BackendMqttClient();
 
-        client = connect(DEFAULT_BROKER_URL, {
-          clean: true,
-          reconnectPeriod: 1000,
-          clientId: `cps-ui-${Math.random().toString(16).slice(2)}`,
-        });
-
-        pushMqttLog(`[MQTT_CONNECTING] Connecting to ${DEFAULT_BROKER_URL}`);
+        pushMqttLog(`[MQTT_CONNECTING] Connecting through authenticated backend ${DEFAULT_MQTT_BRIDGE_URL}`);
 
         client.on('connect', () => {
           if (isDisposed) return;
           setMqttClient(client);
           setMqttConnectionEpoch((value) => value + 1);
-          pushMqttLog(`[MQTT_CONNECT] Connected to ${DEFAULT_BROKER_URL}`);
+          pushMqttLog(`[MQTT_CONNECT] Authenticated backend stream connected`);
 
           const analyticsSubs = Array.from(new Set([
             '+/oee',
@@ -7355,6 +7194,43 @@ export const CPSProvider = ({ children, acsmId, config }) => {
 
           if (isAck) {
             const ack = safeParseJson(message);
+            const ackAction = String(ack?.action || ack?.command || '').trim().toLowerCase();
+            const ackCommandId = String(ack?.commandId || '').trim();
+            if (
+              PPU_ENABLED_CPS_IDS.has(normalizeCpsId(owner?.id ?? owner?.cpsId)) &&
+              ackCommandId &&
+              PPU_EXECUTION_OPERATIONS.has(ackAction)
+            ) {
+              const success = ack?.success === true || ack?.ok === true;
+              const requestContext = ppuCommandContextRef.current.get(ackCommandId);
+              const previousState = canonicalOperationMode(
+                owner?.operationalState ?? owner?.globalState?.state ?? owner?.operationalData?.operationMode
+              ) || null;
+              const completedState = ackAction === 'play' || ackAction === 'return'
+                ? 'running'
+                : ackAction === 'stop'
+                  ? 'stopped'
+                  : 'maintenance';
+              const common = {
+                cpsId: owner.id,
+                operation: ackAction.toUpperCase(),
+                transitionId: ackCommandId,
+                correlationId: ackCommandId,
+                commandId: ackCommandId,
+                previousState: requestContext?.previousState ?? previousState,
+                occurredAt: ack?.timestamp || new Date().toISOString(),
+                actor: { id: owner.id, type: 'CPS' },
+                source: 'CPS_LAI_01_ACK',
+                evidence: { acknowledgementTopic: normIncoming, acknowledgement: ack },
+              };
+              void publishPpuExecutionEvidence({ ...common, result: 'ACKNOWLEDGED', newState: null });
+              void publishPpuExecutionEvidence({
+                ...common,
+                result: success ? 'COMPLETED' : 'FAILED',
+                newState: success ? completedState : null,
+              });
+              ppuCommandContextRef.current.delete(ackCommandId);
+            }
             setLog((prev) => [
               ...prev,
               {
@@ -8160,6 +8036,7 @@ export const CPSProvider = ({ children, acsmId, config }) => {
         client.on('error', (err) => {
           pushMqttLog(`[MQTT_ERROR] ${err?.message || err}`);
         });
+        client.connect();
       } catch (err) {
         pushMqttLog(`[MQTT_BOOT_ERROR] ${err?.message || err}`);
       }
@@ -8274,6 +8151,11 @@ export const CPSProvider = ({ children, acsmId, config }) => {
         approvedBy: governanceGate.approvedBy,
         plugCycleStatus: 'ACTIVE',
       });
+      const playAuthorization = buildConfirmedPlayAuthorization(
+        governanceGate,
+        governedCps.governanceProfile
+      );
+      if (!playAuthorization) return false;
 
       if (addedCPSRef.current.some((item) => item.id === governedCps.id)) return true;
 
@@ -8283,6 +8165,7 @@ export const CPSProvider = ({ children, acsmId, config }) => {
         operationalState: 'running',
         lifecycle: lifecycleWithPhase(governedCps, 'play'),
         lifecyclePhase: 'play',
+        playAuthorization,
         globalState: {
           ...(governedCps.globalState || {}),
           state: 'running',
@@ -8300,6 +8183,7 @@ export const CPSProvider = ({ children, acsmId, config }) => {
         operationalState: 'running',
         lifecycle: next.lifecycle,
         lifecyclePhase: 'play',
+        playAuthorization,
         globalState: next.globalState,
         operationalData: next.operationalData,
       });
@@ -8362,6 +8246,11 @@ export const CPSProvider = ({ children, acsmId, config }) => {
       approvedBy: governanceGate.approvedBy,
       plugCycleStatus: 'ACTIVE',
     });
+    const playAuthorization = buildConfirmedPlayAuthorization(
+      governanceGate,
+      governedCps.governanceProfile
+    );
+    if (!playAuthorization) return false;
 
     publishLifecycleCommand(governedCps, 'play');
     rememberOperationMode(governedCps, 'running');
@@ -8375,6 +8264,7 @@ export const CPSProvider = ({ children, acsmId, config }) => {
               operationalState: 'running',
               lifecycle: lifecycleWithPhase(c, 'play'),
               lifecyclePhase: 'play',
+              playAuthorization,
               globalState: {
                 ...(c.globalState || {}),
                 state: 'running',
@@ -8395,6 +8285,7 @@ export const CPSProvider = ({ children, acsmId, config }) => {
       operationalState: 'running',
       lifecycle: lifecycleWithPhase(governedCps, 'play'),
       lifecyclePhase: 'play',
+      playAuthorization,
       governanceProfile: governedCps.governanceProfile,
       governanceStatus: governedCps.governanceStatus,
       globalState: {
@@ -8490,6 +8381,11 @@ export const CPSProvider = ({ children, acsmId, config }) => {
         summary: `Manual unplug requested by ${ACTIVE_ACSM.code}.`,
         ts: Date.now(),
       };
+      const governanceProfile = cps.governanceProfile || governanceProfilesRef.current?.[cps.id] || null;
+      const unplugEventId = `${normalized}-unplug-${payload.ts}`;
+      if (!governanceProfile?.profileId || !governanceProfile?.plugCycleId || !governanceProfile?.plugEventId) {
+        throw new Error('Unplug blocked: the active Governance Profile identity is incomplete.');
+      }
 
       const lifecycleResponse = await fetch('/api/acsm/plug', {
         method: 'POST',
@@ -8500,6 +8396,10 @@ export const CPSProvider = ({ children, acsmId, config }) => {
             cpsId: cps.id,
             phase: 'unplug',
             timestamp: new Date(payload.ts).toISOString(),
+            profileId: governanceProfile.profileId,
+            plugCycleId: governanceProfile.plugCycleId,
+            plugEventId: governanceProfile.plugEventId,
+            unplugEventId,
           },
         }),
       });
@@ -8507,6 +8407,7 @@ export const CPSProvider = ({ children, acsmId, config }) => {
       if (!lifecycleResponse.ok || lifecycleResult?.ok !== true) {
         throw new Error(lifecycleResult?.error || lifecycleResult?.reason || 'ACSM Unplug transition failed.');
       }
+      applyGovernanceProfileToState(cps.id, null);
 
       publishUnplugNotificationIfAvailable({
         client: mqttClient,
@@ -8543,6 +8444,9 @@ export const CPSProvider = ({ children, acsmId, config }) => {
         operationalState: 'unplugged',
         lifecycle: lifecycleWithPhase(cps, 'unplug'),
         lifecyclePhase: 'unplug',
+        governanceProfile: null,
+        governanceStatus: GOVERNANCE_STATUS.NOT_DEFINED,
+        playAuthorization: null,
         globalState: {
           ...(cps.globalState || {}),
           state: 'unplugged',
@@ -8562,6 +8466,7 @@ export const CPSProvider = ({ children, acsmId, config }) => {
       persistPlugEvent,
       publishCpsLai1LifecyclePhase,
       rememberOperationMode,
+      applyGovernanceProfileToState,
     ]
   );
 
@@ -8658,17 +8563,22 @@ export const CPSProvider = ({ children, acsmId, config }) => {
         updateGovernanceProfile,
         approveGovernanceProfile,
         rejectGovernanceProfile,
+        requestLifecyclePlayGate,
         checkGovernanceAction,
         decidePendingGovernanceAction,
         cpsAnalytics,
+        cognitiveHcmIngestionOwner,
         aiEnrichedAnalyticsTopic: AI_ENRICHED_ANALYTICS_TOPIC,
         setCpsAnalytics,
         getMQTTOperations,
         ingestionBuffer,
         systemAnalytics,
         stableSystemAnalytics,
+        systemAnalyticsSource,
         multiAcsmInputs,
         coordinatorSnapshots,
+        systemicHcmKnowledge,
+        localLevel2Intelligence,
         level3RuntimeStatus,
         supplyChainCoordinator,
         supplyChainPackage,

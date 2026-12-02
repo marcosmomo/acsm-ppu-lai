@@ -86,6 +86,7 @@ async function handleCommand(command = {}) {
   const ack = {
     cpsId: config.cpsId,
     command: action || null,
+    commandId: command.commandId || null,
     ...result,
     timestamp: new Date().toISOString(),
   };

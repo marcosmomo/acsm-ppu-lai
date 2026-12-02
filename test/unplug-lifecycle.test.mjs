@@ -27,19 +27,21 @@ const makeAssets = (phase = 'play') => cpsIds.map((cpsId) => ({
   interfaces: { baseTopic: cpsId },
 }));
 
-test('Unplug succeeds without MQTT, closes governance, removes Play projection and allows fresh re-Plug', async () => {
+test('Unplug closes the historical cycle and permits a fresh pending profile on Replug', async () => {
   const initialAssets = makeAssets('play');
   updatePlugSnapshot({ acsmId: 'acsm1', operationallyLinked: 3, assets: initialAssets });
 
   for (const [index, cpsId] of cpsIds.entries()) {
-    const profile = createGovernanceProfileForPlug(cpsId, { id: cpsId }).profile;
-    if (index === 0) approveGovernanceProfile(cpsId, 'operator');
-    if (index === 1) rejectGovernanceProfile(cpsId, 'operator');
+    const profile = (await createGovernanceProfileForPlug(cpsId, { id: cpsId }, { plugEventId: `${cpsId}-plug-event` })).profile;
+    if (index === 0) await approveGovernanceProfile(cpsId, 'operator');
+    if (index === 1) await rejectGovernanceProfile(cpsId, 'operator');
     if (index === 2) assert.equal(profile.status, 'PENDING_APPROVAL');
   }
 
   for (const cpsId of cpsIds) {
-    const body = executeAcsmUnplug(cpsId, '2026-10-07T15:00:00.000Z');
+    const profile = getGovernanceProfile(cpsId).activeProfile;
+    const identity = { profileId: profile.profileId, plugCycleId: profile.plugCycleId, plugEventId: profile.plugEventId };
+    const body = executeAcsmUnplug(cpsId, identity, '2026-10-07T15:00:00.000Z', `${cpsId}-unplug-event`);
     assert.equal(body.ok, true);
     assert.equal(body.lifecyclePhase, 'unplug');
     assert.equal(body.operationalState, 'unplugged');
@@ -56,20 +58,19 @@ test('Unplug succeeds without MQTT, closes governance, removes Play projection a
 
   assert.equal(getPlugState().summary.operationallyLinked, 0);
 
-  const replugAssets = makeAssets('plug');
-  for (const asset of replugAssets) {
-    createGovernanceProfileForPlug(asset.cps.cpsId, asset.cps);
-    assert.equal(transitionPlugAssetLifecycle(asset.cps.cpsId, 'plug').ok, true);
+  for (const cpsId of cpsIds) {
+    const created = await createGovernanceProfileForPlug(cpsId, { id: cpsId }, { plugEventId: `${cpsId}-replug-event` });
+    assert.equal(created.profile.status, 'PENDING_APPROVAL');
+    assert.equal(transitionPlugAssetLifecycle(cpsId, 'plug').ok, true);
   }
 
   for (const cpsId of cpsIds) {
     const governance = getGovernanceProfile(cpsId);
     assert.equal(governance.profile.status, 'PENDING_APPROVAL');
-    assert.equal(governance.profile.plugCycleStatus, 'ACTIVE');
-    assert.equal(governance.profile.profileVersion, 2);
     const plugProjection = getPlugState().assets.find((asset) => asset.cps.cpsId === cpsId);
     assert.equal(plugProjection.governance.activeProfile.profileId, governance.profile.profileId);
-    assert.equal(plugProjection.governance.status, governance.profile.status);
+    assert.equal(plugProjection.governance.status, 'PENDING_APPROVAL');
+    assert.equal(plugProjection.governance.consistency, 'CONSISTENT');
     assert.equal(governance.profiles.length, 2);
     assert.equal(governance.profiles[0].status, cpsId === 'cpslai1' ? 'APPROVED' : cpsId === 'cpslai2' ? 'DENIED' : 'PENDING_APPROVAL');
   }

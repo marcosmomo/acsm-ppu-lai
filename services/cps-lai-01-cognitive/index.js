@@ -9,7 +9,7 @@ const enabled = (value) => String(value || '').trim().toLowerCase() === 'true';
 export function loadConfig(env = process.env) {
   return {
     enabled: enabled(env.CPSLAI1_COGNITIVE_ENABLED),
-    mqttUrl: env.MQTT_URL || 'mqtt://localhost:1883',
+    mqttUrl: env.MQTT_URL || 'mqtt://127.0.0.1:1885',
     mqttUsername: env.MQTT_USERNAME || undefined,
     mqttPassword: env.MQTT_PASSWORD || undefined,
     clientId: env.MQTT_CLIENT_ID || 'cpslai1-cognitive',

@@ -28,9 +28,9 @@ const MainComponent = () => {
             type="button"
             className="main-header-api-btn"
             onClick={() => setApiCatalogOpen(true)}
-            title="Inspect the ACSM API catalog"
+            title="Open the ACSM services catalog"
           >
-            APIs
+            ACSM Services
           </button>
         </header>
 

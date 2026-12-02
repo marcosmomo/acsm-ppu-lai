@@ -1,0 +1,76 @@
+{
+  "generatedAt": "2026-11-19T02:08:20.722Z",
+  "source": "results.jtl",
+  "overall": {
+    "samples": 4,
+    "meanMs": 2142.75,
+    "medianMs": 1540,
+    "p90Ms": 4001.7000000000007,
+    "p95Ms": 4424.8499999999985,
+    "p99Ms": 4763.369999999999,
+    "minMs": 643,
+    "maxMs": 4848,
+    "throughputPerSecond": 0.3107520198881293,
+    "errorRate": 0,
+    "durationMs": 12872,
+    "note": "Exploratory sample only; no statistical precision is claimed."
+  },
+  "groups": {
+    "A.::ACSM_GET_PLUG_STATE": {
+      "samples": 1,
+      "meanMs": 1053,
+      "medianMs": 1053,
+      "p90Ms": 1053,
+      "p95Ms": 1053,
+      "p99Ms": 1053,
+      "minMs": 1053,
+      "maxMs": 1053,
+      "throughputPerSecond": 0.9496676163342831,
+      "errorRate": 0,
+      "durationMs": 1053,
+      "note": "Exploratory sample only; no statistical precision is claimed."
+    },
+    "A.::ACSM_GET_PLAY_STATE": {
+      "samples": 1,
+      "meanMs": 2027,
+      "medianMs": 2027,
+      "p90Ms": 2027,
+      "p95Ms": 2027,
+      "p99Ms": 2027,
+      "minMs": 2027,
+      "maxMs": 2027,
+      "throughputPerSecond": 0.49333991119881593,
+      "errorRate": 0,
+      "durationMs": 2027,
+      "note": "Exploratory sample only; no statistical precision is claimed."
+    },
+    "B.::DATASPACE_DISCOVER": {
+      "samples": 1,
+      "meanMs": 4848,
+      "medianMs": 4848,
+      "p90Ms": 4848,
+      "p95Ms": 4848,
+      "p99Ms": 4848,
+      "minMs": 4848,
+      "maxMs": 4848,
+      "throughputPerSecond": 0.20627062706270627,
+      "errorRate": 0,
+      "durationMs": 4848,
+      "note": "Exploratory sample only; no statistical precision is claimed."
+    },
+    "B.::DATASPACE_OFFER": {
+      "samples": 1,
+      "meanMs": 643,
+      "medianMs": 643,
+      "p90Ms": 643,
+      "p95Ms": 643,
+      "p99Ms": 643,
+      "minMs": 643,
+      "maxMs": 643,
+      "throughputPerSecond": 1.5552099533437014,
+      "errorRate": 0,
+      "durationMs": 643,
+      "note": "Exploratory sample only; no statistical precision is claimed."
+    }
+  }
+}

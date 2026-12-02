@@ -1,28 +1,28 @@
 'use client';
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { useCPSContext } from '../context/CPSContext';
-import {
-  canApproveLifecycleGovernance,
-  governancePermitsPlay,
-} from '../lib/governance/uiState.mjs';
 import { sanitizeTextEncoding } from '../lib/text/sanitizeTextEncoding';
+import { formatCpsCardTitle } from '../lib/acsm/cpsCardTitle.mjs';
+import CpsFunctionalityPanel from './CpsFunctionalityPanel';
 import GovernanceConfiguration from './GovernanceConfiguration';
-import ExperimentalAasCycleDemo from './ExperimentalAasCycleDemo';
+import { governancePermitsPlay } from '../lib/governance/uiState.mjs';
 
 const PLUG_SERVICE_MAPPING = [
   ['REGISTERED CPS', 'summary.registeredCPS'],
   ['OPERATIONALLY LINKED', 'summary.operationallyLinked'],
   ['IDENTIFICATION', 'assets[].identification'],
   ['AAS METADATA', 'assets[].aas'],
+  ['SEMANTIC IDENTIFICATION', 'assets[].semanticIdentification'],
   ['DISCOVERED CAPABILITIES', 'assets[].capabilities'],
   ['INTEGRATION INTERFACES', 'assets[].interfaces'],
   ['SUPPORTED PHASES', 'assets[].supportedPhases'],
-  ['GOVERNANCE PROFILE', 'assets[].governance'],
   ['LIFECYCLE EVIDENCE', 'assets[].lifecycleEvidence'],
 ];
 
 const txt = (value, fallback = '-') => sanitizeTextEncoding(value, { fallback });
+const semanticCategoryLabel = (value) => txt(value).replaceAll('_', ' ');
 
 const formatEventDate = (ts) => {
   if (!ts) return 'Timestamp unavailable';
@@ -33,8 +33,8 @@ const formatEventDate = (ts) => {
   }
 };
 
-const getLifecycleBadgeLabel = ({ inPlay, maintenanceInProgress, lifecyclePhase }) => {
-  if (lifecyclePhase === 'unplug') return 'Unplug';
+const getLifecycleBadgeLabel = ({ inPlay, maintenanceInProgress, lifecyclePhase, hasActivePlugCycle }) => {
+  if (lifecyclePhase === 'unplug' && hasActivePlugCycle) return 'Unplug';
   if (lifecyclePhase === 'plug') return 'Plug';
   if (lifecyclePhase === 'play') return 'Play';
   if (maintenanceInProgress) return 'Maintenance';
@@ -94,16 +94,17 @@ export default function PlugFase() {
     availableCPSNames = [],
     availableCPS = [],
     registerCPS,
-    addCPS,
     plugCPS,
     addedCPS,
     playPhaseCPS,
     unplugCPS,
+    governanceProfiles = {},
     refreshGovernanceProfile,
     updateGovernanceProfile,
     approveGovernanceProfile,
     rejectGovernanceProfile,
-    governanceProfiles = {},
+    requestLifecyclePlayGate,
+    addCPS,
   } =
     useCPSContext();
 
@@ -112,9 +113,6 @@ export default function PlugFase() {
   const [errorMsg, setErrorMsg] = useState('');
   const [isDownloadingLog, setIsDownloadingLog] = useState(false);
   const [isDownloadingPdf, setIsDownloadingPdf] = useState(false);
-  const [selectedGovernanceCpsId, setSelectedGovernanceCpsId] = useState(null);
-  const [governancePanelLoading, setGovernancePanelLoading] = useState(false);
-  const [governancePanelError, setGovernancePanelError] = useState('');
   const [unpluggingCpsId, setUnpluggingCpsId] = useState(null);
   const [pluggingCpsId, setPluggingCpsId] = useState(null);
   const [plugLifecycleEvents, setPlugLifecycleEvents] = useState([]);
@@ -124,7 +122,11 @@ export default function PlugFase() {
   });
   const [plugApiCopyFeedback, setPlugApiCopyFeedback] = useState('');
   const [plugProjectedAssets, setPlugProjectedAssets] = useState([]);
-  const [aasFunctionalCapabilitiesOpen, setAasFunctionalCapabilitiesOpen] = useState(false);
+  const [functionalityModalCps, setFunctionalityModalCps] = useState(null);
+  const [governanceModal, setGovernanceModal] = useState(null);
+  const [governancePanelLoading, setGovernancePanelLoading] = useState(false);
+  const [governancePanelError, setGovernancePanelError] = useState('');
+  const [playAuthorizations, setPlayAuthorizations] = useState({});
 
   const eligiblePlayCPS = Array.isArray(playPhaseCPS) ? playPhaseCPS : addedCPS;
   const cpsNamesInPlay = useMemo(
@@ -138,37 +140,9 @@ export default function PlugFase() {
     });
     return map;
   }, [availableCPS]);
-  const selectedGovernanceCps = useMemo(
-    () =>
-      selectedGovernanceCpsId
-        ? (() => {
-            const cps = (availableCPS || []).find((item) => item?.id === selectedGovernanceCpsId);
-            const projectedAsset = plugProjectedAssets.find(
-              (asset) => normalizeCpsKey(asset?.cps?.cpsId) === normalizeCpsKey(selectedGovernanceCpsId)
-            );
-            const projected = projectedAsset?.cps?.lifecyclePhase === 'plug'
-              ? projectedAsset?.governance?.activeProfile
-              : null;
-            const profile = projected || null;
-            return cps
-              ? {
-                  ...cps,
-                  governanceProfile: profile,
-                  governanceStatus: profile?.status || 'NOT_DEFINED',
-                }
-              : null;
-          })()
-        : null,
-    [availableCPS, plugProjectedAssets, selectedGovernanceCpsId]
-  );
-  const projectedCapabilitiesByCps = useMemo(() => new Map(
-    plugProjectedAssets.map((asset) => [normalizeCpsKey(asset?.cps?.cpsId), asset.capabilities || []])
-  ), [plugProjectedAssets]);
-
   const plugApiAssets = useMemo(
     () => (availableCPS || []).map((cps) => {
       const lifecycleEvidence = getEvidenceForCps(plugLifecycleEvents, cps);
-      const profile = governanceProfiles[normalizeCpsKey(cps?.id)] || cps?.governanceProfile || {};
 
       return {
         cps: {
@@ -177,6 +151,7 @@ export default function PlugFase() {
           lifecyclePhase: cps?.lifecyclePhase || cps?.lifecycle?.currentPhase || null,
           status: cps?.status || null,
           operationalState: cps?.operationalState || null,
+          playAuthorization: cps?.playAuthorization || null,
         },
         identification: {
           manufacturer: cps?.manufacturer || null,
@@ -193,18 +168,13 @@ export default function PlugFase() {
           endpoints: cps?.endpoints || null,
         },
         supportedPhases: normalizeSupportedPhases(cps?.lifecycle?.supportedPhases),
-        governance: {
-          profileId: profile?.profileId || null,
-          profileVersion: profile?.profileVersion ?? null,
-          status: profile?.status || cps?.governanceStatus || 'NOT_AVAILABLE',
-        },
         lifecycleEvidence: {
           maintenanceCount: lifecycleEvidence.maintenanceCount,
           events: lifecycleEvidence.events,
         },
       };
     }),
-    [availableCPS, governanceProfiles, plugLifecycleEvents]
+    [availableCPS, plugLifecycleEvents]
   );
 
   useEffect(() => {
@@ -224,19 +194,9 @@ export default function PlugFase() {
       .then(async (response) => {
         const data = await response.json().catch(() => null);
         if (!response.ok) throw new Error(data?.error || `HTTP ${response.status}`);
-        setPlugProjectedAssets(Array.isArray(data?.assets) ? data.assets : []);
-        for (const asset of Array.isArray(data?.assets) ? data.assets : []) {
-          const cpsId = normalizeCpsKey(asset?.cps?.cpsId);
-          const projected = asset?.governance;
-          const current = governanceProfiles[cpsId];
-          if (
-            cpsId &&
-            projected?.profileId &&
-            (projected.profileId !== current?.profileId || projected.status !== current?.status)
-          ) {
-            await refreshGovernanceProfile?.(cpsId);
-          }
-        }
+        const semanticResponse = await fetch('/api/acsm/plug', { method: 'GET', cache: 'no-store', signal: controller.signal });
+        const semanticState = await semanticResponse.json().catch(() => null);
+        setPlugProjectedAssets(Array.isArray(semanticState?.assets) ? semanticState.assets : (Array.isArray(data?.assets) ? data.assets : []));
       })
       .catch((error) => {
         if (error?.name !== 'AbortError') console.warn('[ACSM PLUG] API synchronization failed:', error?.message || error);
@@ -245,9 +205,7 @@ export default function PlugFase() {
   }, [
     acsmConfig?.id,
     eligiblePlayCPS.length,
-    governanceProfiles,
     plugApiAssets,
-    refreshGovernanceProfile,
   ]);
 
   const loadPlugApiInspection = async () => {
@@ -391,56 +349,6 @@ export default function PlugFase() {
     }
   };
 
-  const handleReviewGovernance = async (cps) => {
-    if (!cps?.id) return;
-
-    setSelectedGovernanceCpsId(cps.id);
-    setGovernancePanelError('');
-    setGovernancePanelLoading(true);
-
-    try {
-      const profile = await refreshGovernanceProfile?.(cps.id);
-      if (!profile) setGovernancePanelError('Unable to load Governance Profile.');
-      if (profile) {
-        setPlugProjectedAssets((prev) => prev.map((asset) =>
-          normalizeCpsKey(asset?.cps?.cpsId) === normalizeCpsKey(cps.id)
-            ? { ...asset, governance: { ...asset.governance, activeProfile: profile, profileId: profile.profileId, profileVersion: profile.profileVersion, status: profile.status, approvedAt: profile.approvedAt || null, approvedBy: profile.approvedBy || null, plugCycleStatus: profile.plugCycleStatus || null } }
-            : asset
-        ));
-      }
-    } catch {
-      setGovernancePanelError('Unable to load Governance Profile.');
-    } finally {
-      setGovernancePanelLoading(false);
-    }
-  };
-
-  const handleApproveGovernance = async (cpsId) => {
-    if (!cpsId) return;
-
-    setGovernancePanelError('');
-    setGovernancePanelLoading(true);
-    try {
-      const ok = await approveGovernanceProfile?.(cpsId);
-      if (!ok) {
-        setGovernancePanelError('Unable to approve Governance Profile.');
-        return;
-      }
-      const activeProfile = await refreshGovernanceProfile?.(cpsId);
-      if (activeProfile) {
-        setPlugProjectedAssets((prev) => prev.map((asset) =>
-          normalizeCpsKey(asset?.cps?.cpsId) === normalizeCpsKey(cpsId)
-            ? { ...asset, governance: { ...asset.governance, activeProfile, profileId: activeProfile.profileId, profileVersion: activeProfile.profileVersion, status: activeProfile.status, approvedAt: activeProfile.approvedAt || null, approvedBy: activeProfile.approvedBy || null, plugCycleStatus: activeProfile.plugCycleStatus || null } }
-            : asset
-        ));
-      }
-    } catch {
-      setGovernancePanelError('Unable to approve Governance Profile.');
-    } finally {
-      setGovernancePanelLoading(false);
-    }
-  };
-
   const handlePlug = async (cps) => {
     if (!cps?.id || pluggingCpsId) return;
     setPluggingCpsId(cps.id);
@@ -448,12 +356,27 @@ export default function PlugFase() {
     setStatusMsg('');
     try {
       const result = await plugCPS?.(cps.id);
-      if (!result?.ok || !result.activeProfile) {
-        throw new Error(result?.reason || 'Plug did not create an active Governance Profile.');
+      if (!result?.ok) {
+        throw new Error(result?.reason || 'Plug did not complete.');
       }
       setPlugProjectedAssets(Array.isArray(result.state?.assets) ? result.state.assets : []);
-      await refreshGovernanceProfile?.(cps.id);
-      setStatusMsg(`${cps.displayName || cps.nome}: Plug completed; Governance is PENDING_APPROVAL.`);
+      setPlayAuthorizations((current) => ({
+        ...current,
+        [normalizeCpsKey(cps.id)]: {
+          ok: false,
+          reason: 'GOVERNANCE_APPROVAL_REQUIRED',
+          profileId: result.activeProfile?.profileId || null,
+          plugCycleId: result.activeProfile?.plugCycleId || null,
+          plugEventId: result.activeProfile?.plugEventId || null,
+        },
+      }));
+      await handleReviewGovernance(
+        { ...cps, lifecyclePhase: 'plug', governanceProfile: result.activeProfile },
+        result.activeProfile
+      );
+      setStatusMsg(
+        `${cps.displayName || cps.nome}: Plug completed with a pending Governance Profile. Human approval is required before Play.`
+      );
     } catch (error) {
       setErrorMsg(error?.message || 'Unable to execute Plug for this CPS.');
     } finally {
@@ -461,23 +384,133 @@ export default function PlugFase() {
     }
   };
 
-  const handleRejectGovernance = async (cpsId) => {
-    if (!cpsId) return;
+  const hasCompleteGovernanceIdentity = (profile, cpsId) => Boolean(
+    profile?.profileId && profile?.plugCycleId && profile?.plugEventId &&
+    profile?.plugCycleStatus === 'ACTIVE' &&
+    normalizeCpsKey(profile?.cpsId) === normalizeCpsKey(cpsId)
+  );
 
+  const sameGovernanceIdentity = (left, right) => Boolean(
+    left && right && left.profileId === right.profileId &&
+    left.plugCycleId === right.plugCycleId && left.plugEventId === right.plugEventId &&
+    normalizeCpsKey(left.cpsId) === normalizeCpsKey(right.cpsId)
+  );
+
+  const handleReviewGovernance = async (cps, expectedProfile = null) => {
+    const cpsId = cps?.id || cps?.cpsId;
+    const expected = expectedProfile || governanceProfiles[normalizeCpsKey(cpsId)] || cps?.governanceProfile || null;
+    setGovernanceModal({ cps: { ...cps, id: cpsId, governanceProfile: expected }, expectedProfile: expected });
     setGovernancePanelError('');
+    if (!cpsId || !hasCompleteGovernanceIdentity(expected, cpsId)) {
+      setGovernancePanelError('Cannot open Governance Profile: the active Plug identity is missing or incomplete.');
+      return;
+    }
     setGovernancePanelLoading(true);
     try {
-      const ok = await rejectGovernanceProfile?.(cpsId);
-      if (!ok) {
-        setGovernancePanelError('Unable to reject Governance Profile.');
-        return;
+      const loaded = await refreshGovernanceProfile?.(cpsId, expected);
+      if (!sameGovernanceIdentity(loaded, expected)) {
+        throw new Error('Governance Profile identity does not match the active Plug cycle.');
       }
-      await refreshGovernanceProfile?.(cpsId);
-    } catch {
-      setGovernancePanelError('Unable to reject Governance Profile.');
+      setGovernanceModal({ cps: { ...cps, id: cpsId, governanceProfile: loaded }, expectedProfile: loaded });
+    } catch (error) {
+      setGovernancePanelError(error?.message || `Unable to load Governance Profile for ${cpsId}.`);
     } finally {
       setGovernancePanelLoading(false);
     }
+  };
+
+  const updateOpenGovernanceProfile = (profile) => {
+    setGovernanceModal((current) => current ? {
+      cps: { ...current.cps, governanceProfile: profile },
+      expectedProfile: profile,
+    } : current);
+  };
+
+  const handleSaveGovernance = async (cpsId, policies, expectedProfile) => {
+    setGovernancePanelLoading(true);
+    setGovernancePanelError('');
+    try {
+      const profile = await updateGovernanceProfile?.(cpsId, policies, expectedProfile);
+      if (!sameGovernanceIdentity(profile, expectedProfile) || profile?.status !== 'PENDING_APPROVAL') {
+        throw new Error('Saved Governance Profile does not match the pending Plug cycle.');
+      }
+      updateOpenGovernanceProfile(profile);
+      setPlayAuthorizations((current) => ({
+        ...current,
+        [normalizeCpsKey(cpsId)]: { ok: false, reason: 'GOVERNANCE_APPROVAL_REQUIRED' },
+      }));
+      return profile;
+    } catch (error) {
+      setGovernancePanelError(error?.message || 'Unable to save Governance Profile changes.');
+      throw error;
+    } finally {
+      setGovernancePanelLoading(false);
+    }
+  };
+
+  const handleApproveGovernance = async (cpsId, expectedProfile) => {
+    setGovernancePanelLoading(true);
+    setGovernancePanelError('');
+    try {
+      const profile = await approveGovernanceProfile?.(cpsId, expectedProfile);
+      if (!sameGovernanceIdentity(profile, expectedProfile) || profile?.status !== 'APPROVED') {
+        throw new Error('Approved Governance Profile does not match the active Plug cycle.');
+      }
+      updateOpenGovernanceProfile(profile);
+      const gate = await requestLifecyclePlayGate?.({ id: cpsId, governanceProfile: profile }, profile);
+      setPlayAuthorizations((current) => ({ ...current, [normalizeCpsKey(cpsId)]: gate || null }));
+    } catch (error) {
+      setGovernancePanelError(error?.message || 'Unable to approve Governance Profile.');
+    } finally {
+      setGovernancePanelLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    let cancelled = false;
+    const candidates = (plugProjectedAssets || []).map((asset) => ({
+      cpsId: asset?.cps?.cpsId || asset?.cps?.id,
+      lifecyclePhase: asset?.cps?.lifecyclePhase || asset?.cps?.lifecycle?.currentPhase,
+      profile: asset?.governance?.activeProfile || null,
+      consistency: asset?.governance?.consistency,
+    })).filter((item) =>
+      item.lifecyclePhase === 'plug' && item.consistency === 'CONSISTENT' &&
+      hasCompleteGovernanceIdentity(item.profile, item.cpsId)
+    );
+    Promise.all(candidates.map(async ({ cpsId, profile }) => [
+      normalizeCpsKey(cpsId),
+      await requestLifecyclePlayGate?.({ id: cpsId, governanceProfile: profile }, profile),
+    ])).then((entries) => {
+      if (!cancelled) setPlayAuthorizations(Object.fromEntries(entries));
+    });
+    return () => { cancelled = true; };
+  }, [plugProjectedAssets, requestLifecyclePlayGate]);
+
+  const handleRejectGovernance = async (cpsId, expectedProfile) => {
+    setGovernancePanelLoading(true);
+    setGovernancePanelError('');
+    try {
+      const profile = await rejectGovernanceProfile?.(cpsId, expectedProfile);
+      if (!sameGovernanceIdentity(profile, expectedProfile) || profile?.status !== 'DENIED') {
+        throw new Error('Denied Governance Profile does not match the active Plug cycle.');
+      }
+      updateOpenGovernanceProfile(profile);
+      setPlayAuthorizations((current) => ({
+        ...current,
+        [normalizeCpsKey(cpsId)]: { ok: false, reason: 'GOVERNANCE_APPROVAL_REQUIRED' },
+      }));
+    } catch (error) {
+      setGovernancePanelError(error?.message || 'Unable to reject Governance Profile.');
+    } finally {
+      setGovernancePanelLoading(false);
+    }
+  };
+
+  const handlePlay = async (cps) => {
+    if (!cps?.id) return;
+    setErrorMsg('');
+    const ok = await addCPS?.(cps.id);
+    if (!ok) setErrorMsg(`${cps.nome || cps.id}: Play was not authorized by the backend lifecycle gate.`);
   };
 
   const handleUnplug = async (cps) => {
@@ -487,6 +520,14 @@ export default function PlugFase() {
     try {
       const ok = await unplugCPS(cps?.id || cps?.cpsId);
       if (!ok) throw new Error('ACSM did not complete the Unplug transition.');
+      setPlayAuthorizations((current) => {
+        const next = { ...current };
+        delete next[normalizeCpsKey(cps?.id || cps?.cpsId)];
+        return next;
+      });
+      const response = await fetch('/api/acsm/plug', { method: 'GET', cache: 'no-store' });
+      const state = await response.json().catch(() => null);
+      if (response.ok) setPlugProjectedAssets(Array.isArray(state?.assets) ? state.assets : []);
       setStatusMsg(`${cps?.nome || cps?.id} was unplugged in the ACSM.`);
     } catch (error) {
       setErrorMsg(`Unable to unplug ${cps?.nome || cps?.id}: ${error?.message || error}`);
@@ -509,11 +550,15 @@ export default function PlugFase() {
           <div className="plug-asset-summary plug-asset-summary-extended">
             <div className="plug-asset-summary-card">
               <span className="plug-asset-summary-label">Registered CPS</span>
-              <strong className="plug-asset-summary-value">{availableCPSNames.length}</strong>
+              <strong className="plug-asset-summary-value">
+                {availableCPSNames.length}
+              </strong>
             </div>
             <div className="plug-asset-summary-card">
               <span className="plug-asset-summary-label">Operationally linked</span>
-              <strong className="plug-asset-summary-value">{eligiblePlayCPS.length}</strong>
+              <strong className="plug-asset-summary-value">
+                {eligiblePlayCPS.length}
+              </strong>
             </div>
             <button
               type="button"
@@ -564,7 +609,7 @@ export default function PlugFase() {
             onClick={openPlugApiModal}
             title="Inspect GET /api/acsm/plug"
           >
-            Plug API
+            Plug Services
           </button>
           <input
             ref={fileInputRef}
@@ -591,85 +636,75 @@ export default function PlugFase() {
             {availableCPSNames.map((name) => {
               const inPlay = cpsNamesInPlay.has(name);
               const cps = cpsByName[name] || null;
+              const projectedAsset = plugProjectedAssets.find((asset) =>
+                normalizeCpsKey(asset?.cps?.cpsId || asset?.cps?.id) === normalizeCpsKey(cps?.id)
+              ) || null;
+              const cardTitle = formatCpsCardTitle({ cpsId: cps?.id, name });
               const maintenanceInProgress = !!cps?.maintenance?.inProgress;
               const lifecyclePhase = String(
+                projectedAsset?.cps?.lifecyclePhase || projectedAsset?.cps?.lifecycle?.currentPhase ||
                 cps?.lifecyclePhase || cps?.lifecycle?.currentPhase || ''
               ).toLowerCase();
 
-              const projectedAsset = plugProjectedAssets.find(
-                (asset) => normalizeCpsKey(asset?.cps?.cpsId) === normalizeCpsKey(cps?.id)
-              );
-              const projectedProfile = lifecyclePhase === 'plug'
-                ? projectedAsset?.governance?.activeProfile
-                : null;
-              const governanceProfile = projectedProfile || null;
-              const governanceStatus = txt(governanceProfile?.status, 'NOT_DEFINED');
-              const governanceApproved = governancePermitsPlay({
-                registered: Boolean(cps?.id) && lifecyclePhase === 'plug',
-                profile: governanceProfile,
-              });
-              const governanceCanApprove = canApproveLifecycleGovernance({
-                registered: Boolean(cps?.id) && lifecyclePhase === 'plug',
-                profile: governanceProfile,
-              });
-              const cpsWithGovernance = {
-                ...cps,
-                governanceProfile,
-                governanceStatus: governanceProfile?.status || 'NOT_DEFINED',
-                governanceCanApprove,
-              };
-              const capabilities = projectedCapabilitiesByCps.get(normalizeCpsKey(cps?.id)) || [];
               const lifecycleEvidence = getEvidenceForCps(plugLifecycleEvents, cps);
+              const projectedGovernance = projectedAsset?.governance || null;
+              const semanticIdentification = projectedAsset?.semanticIdentification || null;
+              const projectedProfile = projectedGovernance?.activeProfile || null;
+              const contextProfile = governanceProfiles[normalizeCpsKey(cps?.id)] || cps?.governanceProfile || null;
+              const governanceProfile = sameGovernanceIdentity(contextProfile, projectedProfile)
+                ? contextProfile
+                : projectedProfile || contextProfile;
+              const governanceGate = playAuthorizations[normalizeCpsKey(cps?.id)] || null;
+              const governanceApproved = governancePermitsPlay({
+                registered: Boolean(cps?.id), profile: governanceProfile, gate: governanceGate,
+              });
 
               return (
                 <article key={name} className="plug-asset-card">
                   <div className="plug-asset-card-topbar">
                     <div className="plug-asset-card-titleblock">
-                      <div className="plug-asset-card-title-row">
-                        <h4 className="plug-asset-card-title">{txt(name)}</h4>
+                      <div className="plug-asset-card-identity-row">
+                        <span className="plug-asset-card-eyebrow">{txt(cps?.id, 'CPS')}</span>
                         <span className={`plug-asset-state-badge ${getLifecycleBadgeClass({ inPlay, maintenanceInProgress })}`}>
-                          {getLifecycleBadgeLabel({ inPlay, maintenanceInProgress, lifecyclePhase })}
+                          {getLifecycleBadgeLabel({
+                            inPlay,
+                            maintenanceInProgress,
+                            lifecyclePhase,
+                            hasActivePlugCycle: projectedProfile?.plugCycleStatus === 'ACTIVE',
+                          })}
                         </span>
                       </div>
-
-                      <div className="plug-asset-card-subline">
-                        {cps?.id ? <span>CPS ID: {txt(cps.id)}</span> : null}
-                        {cps?.topic ? <span>MQTT Topic: {txt(cps.topic)}</span> : null}
-                        {cps?.server ? <span>Broker: {txt(cps.server)}</span> : null}
-                      </div>
+                      <h4 className="plug-asset-card-title">{txt(cardTitle)}</h4>
                     </div>
 
                     <div className="plug-asset-card-actions">
                       {inPlay ? (
                         <button
-                          className="exit-btn"
+                          className="exit-btn ppu-action-button ppu-action-unplug"
                           onClick={() => handleUnplug(cps)}
                           disabled={unpluggingCpsId === cps?.id}
                         >
                           {unpluggingCpsId === cps?.id ? 'Unplugging…' : 'Unplug'}
                         </button>
                       ) : lifecyclePhase === 'plug' ? (
-                        <button
-                          className="start-ops-btn"
-                          onClick={async () => {
-                            const ok = await addCPS(name);
-                            if (!ok) setErrorMsg('PLAY_NOT_ALLOWED: GOVERNANCE_NOT_APPROVED');
-                          }}
-                          disabled={!governanceApproved}
-                          title={
-                            governanceApproved
-                              ? 'Start Play Phase'
-                              : 'Governance approval required before Play'
-                          }
-                        >
-                          Play
-                        </button>
+                        <div className="plug-asset-card-action-group">
+                              <button
+                                className="start-ops-btn ppu-action-button ppu-action-play"
+                                onClick={() => handlePlay(cps)}
+                                disabled={!governanceApproved}
+                                title={governanceApproved
+                                  ? 'Start Play using the authorized active Plug cycle.'
+                                  : `Play blocked: ${governanceGate?.reason || governanceProfile?.status || 'governance authorization unavailable'}.`}
+                              >
+                            Play
+                          </button>
+                        </div>
                       ) : (
                         <button
-                          className="start-ops-btn"
+                          className="start-ops-btn ppu-action-button ppu-action-plug"
                           onClick={() => handlePlug(cps)}
                           disabled={!cps?.id || pluggingCpsId === cps?.id || maintenanceInProgress}
-                          title="Start a new Plug lifecycle and governance approval cycle"
+                          title="Start a new Plug lifecycle"
                         >
                           {pluggingCpsId === cps?.id ? 'Plugging…' : 'Plug'}
                         </button>
@@ -678,70 +713,97 @@ export default function PlugFase() {
                   </div>
 
                   <div className="plug-asset-card-body">
+                    <dl className="plug-asset-status-grid">
+                      <div>
+                        <dt>PPU state</dt>
+                        <dd>{txt(lifecyclePhase ? normalizeSupportedPhaseLabel(lifecyclePhase) : null)}</dd>
+                      </div>
+                      <div>
+                        <dt>AAS submodels</dt>
+                        <dd>
+                          {Array.isArray(cps?.aasMetadata?.submodelRefs)
+                            ? cps.aasMetadata.submodelRefs.length
+                            : '-'}
+                        </dd>
+                      </div>
+                      <div>
+                        <dt>Maintenance evidence</dt>
+                        <dd>{lifecycleEvidence.maintenanceCount}</dd>
+                      </div>
+                    </dl>
+
+                    {projectedGovernance?.consistency === 'INCONSISTENT' ? (
+                      <div className="plug-feedback plug-feedback-error" role="alert">
+                        Governance cycle inconsistency: {txt(projectedGovernance.reason)}. Controlled reconciliation is required.
+                      </div>
+                    ) : null}
+
+
                     <div className="plug-asset-overview-row">
                       <div className="plug-asset-description-box">
                         <div className="plug-asset-box-title">Asset description</div>
                         <p className="plug-asset-description">
-                          {txt(cps?.descricao, 'No description available for this CPS.')}
+                          {txt(cps?.aasDescription, 'Description not available in AAS')}
                         </p>
                       </div>
 
-                      <GovernanceConfiguration
-                        cps={cpsWithGovernance}
-                        onRefresh={refreshGovernanceProfile}
-                        onReview={handleReviewGovernance}
-                        isOpen={false}
-                      />
                     </div>
 
-                    <section className="plug-asset-capabilities">
-                      <div className="plug-asset-capabilities-heading">
-                        <div className="plug-asset-box-title">Discovered Capabilities</div>
-                        {normalizeCpsKey(cps?.id) === 'cpslai1' ? (
-                          <button
-                            type="button"
-                            className="aas-functional-preview-toggle"
-                            aria-expanded={aasFunctionalCapabilitiesOpen}
-                            aria-controls="aas-functional-capabilities-panel"
-                            onClick={() => setAasFunctionalCapabilitiesOpen((open) => !open)}
-                          >
-                            {aasFunctionalCapabilitiesOpen
-                              ? 'Hide AAS Functional Capabilities'
-                              : 'View AAS Functional Capabilities'}
-                          </button>
-                        ) : null}
+                    <section className="plug-asset-functionality plug-semantic-identification">
+                      <div className="plug-asset-box-title">Semantic Identification</div>
+                      <div className="plug-semantic-summary">
+                        <strong className="plug-semantic-status">
+                          {semanticIdentification?.status === 'MATCHED' ? <span aria-hidden="true">✓ </span> : null}
+                          {txt(semanticIdentification?.status)}
+                        </strong>
+                        <span className="plug-semantic-category">{semanticCategoryLabel(semanticIdentification?.recognizedCategory)}</span>
+                        <span>ECLASS: <strong className="plug-semantic-code">{txt(semanticIdentification?.classificationCode)}</strong></span>
+                        <span>
+                          Release: <strong className="plug-semantic-code">{txt(semanticIdentification?.eclassRelease)}</strong>
+                          {' · '}AAS: <strong className="plug-semantic-code">{semanticIdentification?.aasVersion || semanticIdentification?.aasRevision ? `${txt(semanticIdentification?.aasVersion)}.${txt(semanticIdentification?.aasRevision)}` : '-'}</strong>
+                        </span>
                       </div>
-                      <div className="plug-asset-capability-groups">
-                        {capabilities.map((section) => (
-                          <div key={section.group} className="plug-asset-capability-group">
-                            <span className="plug-asset-capability-group-title">{section.group}</span>
-                            <div className="plug-asset-capability-chips">
-                              {section.items.map((item) => (
-                                <span key={`${section.group}-${item}`} className="plug-asset-capability-chip">
-                                  {item}
-                                </span>
-                              ))}
-                            </div>
-                          </div>
-                        ))}
-                      </div>
+                      <details className="plug-semantic-details">
+                        <summary>Semantic details</summary>
+                        <dl className="plug-asset-status-grid plug-semantic-details-grid">
+                          <div><dt>Classification Name</dt><dd>{txt(semanticIdentification?.classificationName)}</dd></div>
+                          <div><dt>Class IRDI</dt><dd><code>{txt(semanticIdentification?.classIrdi)}</code></dd></div>
+                          <div><dt>Operational Category</dt><dd>{semanticCategoryLabel(semanticIdentification?.operationalCategory)}</dd></div>
+                          <div><dt>Classification Approval</dt><dd>{txt(semanticIdentification?.classificationStatus)}</dd></div>
+                          <div><dt>Approval Scope</dt><dd>{txt(semanticIdentification?.approvalScope)}</dd></div>
+                          <div><dt>Metadata Source</dt><dd>{txt(semanticIdentification?.source)}</dd></div>
+                          <div><dt>Content Hash</dt><dd><code>{txt(semanticIdentification?.contentHash)}</code></dd></div>
+                          <div><dt>Informational only</dt><dd>{semanticIdentification?.informationalOnly ? 'Yes' : 'No'}</dd></div>
+                          <div><dt>Loaded AAS comparison</dt><dd>{txt(semanticIdentification?.loadedAasComparison?.status)}</dd></div>
+                          {semanticIdentification?.absenceReason ? (
+                            <div><dt>Absence reason</dt><dd>{txt(semanticIdentification.absenceReason.code)}</dd></div>
+                          ) : null}
+                        </dl>
+                        {semanticIdentification?.loadedAasComparison?.limitation ? <p>{txt(semanticIdentification.loadedAasComparison.limitation)}</p> : null}
+                      </details>
                     </section>
 
-                    {normalizeCpsKey(cps?.id) === 'cpslai1' && aasFunctionalCapabilitiesOpen ? (
-                      <div id="aas-functional-capabilities-panel">
-                        <ExperimentalAasCycleDemo cpsId={cps.id} />
-                      </div>
+                    <section className="plug-asset-functionality">
+                      <div className="plug-asset-box-title">CPS Functionality</div>
+                      <button
+                        type="button"
+                        className="restart-btn play-primary-action plug-cps-functionality-button"
+                        onClick={() => setFunctionalityModalCps(cps)}
+                        title={`Open AAS functionality declared for ${txt(name)}`}
+                      >
+                        CPS Functionality
+                      </button>
+                    </section>
+
+                    {lifecyclePhase === 'plug' && hasCompleteGovernanceIdentity(governanceProfile, cps?.id) ? (
+                      <GovernanceConfiguration
+                        cps={{ ...cps, governanceProfile }}
+                        onReview={handleReviewGovernance}
+                        isOpen={false}
+                        isLoading={governancePanelLoading}
+                      />
                     ) : null}
 
-                    <section className="plug-asset-lifecycle-evidence">
-                      <div className="plug-asset-box-title">Lifecycle Evidence</div>
-                      <div className="plug-asset-condition-grid plug-asset-evidence-grid">
-                      <div className="plug-asset-info-box">
-                        <span className="plug-asset-info-label">Recorded Maintenance Events</span>
-                        <strong className="plug-asset-info-value">{lifecycleEvidence.maintenanceCount}</strong>
-                      </div>
-                      </div>
-                    </section>
                   </div>
                 </article>
               );
@@ -752,35 +814,45 @@ export default function PlugFase() {
         )}
       </div>
 
-      {selectedGovernanceCps ? (
-        <div className="modal-overlay" role="presentation" onClick={() => setSelectedGovernanceCpsId(null)}>
+      <CpsFunctionalityPanel
+        cps={functionalityModalCps}
+        open={Boolean(functionalityModalCps)}
+        onClose={() => setFunctionalityModalCps(null)}
+      />
+
+      {governanceModal && typeof document !== 'undefined' ? createPortal(
+        <div
+          className="modal-overlay governance-modal-overlay"
+          role="presentation"
+          onClick={() => setGovernanceModal(null)}
+        >
           <div
-            className="modal"
+            className="modal governance-modal"
             role="dialog"
             aria-modal="true"
-            aria-label="Governance Configuration"
+            aria-label="Governance Profile"
             onClick={(event) => event.stopPropagation()}
           >
             <GovernanceConfiguration
-              cps={selectedGovernanceCps}
-              onRefresh={refreshGovernanceProfile}
-              onSave={updateGovernanceProfile}
-              onApprove={handleApproveGovernance}
-              onReject={handleRejectGovernance}
-              onReview={handleReviewGovernance}
-              onClose={() => setSelectedGovernanceCpsId(null)}
+              cps={governanceModal.cps}
               isOpen
               isLoading={governancePanelLoading}
               errorMessage={governancePanelError}
+              onSave={handleSaveGovernance}
+              onApprove={handleApproveGovernance}
+              onReject={handleRejectGovernance}
+              onClose={() => setGovernanceModal(null)}
+              diagnosticEnabled={process.env.NODE_ENV === 'development'}
             />
           </div>
-        </div>
+        </div>,
+        document.body
       ) : null}
 
       {plugApiModalOpen ? (
         <div className="modal-overlay" role="presentation" onClick={closePlugApiModal}>
           <div
-            className="modal play-api-modal"
+            className="modal play-api-modal plug-api-modal"
             role="dialog"
             aria-modal="true"
             aria-labelledby="plug-api-modal-title"
@@ -812,8 +884,8 @@ export default function PlugFase() {
               </div>
             ) : null}
             {plugApiInspection.state === 'success' ? (
-              <>
-                <section className="play-api-service-mapping" aria-labelledby="plug-api-mapping-title">
+              <div className="plug-api-content">
+                <section className="play-api-service-mapping plug-api-service-mapping" aria-labelledby="plug-api-mapping-title">
                   <h4 id="plug-api-mapping-title">Service Mapping</h4>
                   <div className="play-api-mapping-grid">
                     <div className="play-api-mapping-heading">Phase Service</div>
@@ -826,8 +898,8 @@ export default function PlugFase() {
                     ))}
                   </div>
                 </section>
-                <pre className="play-api-json">{JSON.stringify(plugApiInspection.data, null, 2)}</pre>
-              </>
+                <pre className="play-api-json plug-api-json">{JSON.stringify(plugApiInspection.data, null, 2)}</pre>
+              </div>
             ) : null}
 
             <div className="modal-footer play-api-modal-footer">

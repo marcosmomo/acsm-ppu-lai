@@ -1,0 +1,15 @@
+{
+  "id": "mes-lai-01",
+  "name": "MES-LAI-01",
+  "baseUrl": "http://127.0.0.1:3104",
+  "connectorId": "${DATASPACE_CONNECTOR_ID}",
+  "dataOwnerId": "${DATASPACE_OWNER_ID}",
+  "dataOwnerName": "${DATASPACE_ORGANIZATION}",
+  "resources": [
+    {
+      "id": "production-orders",
+      "name": "Production Orders",
+      "path": "/api/v1/production-orders"
+    }
+  ]
+}

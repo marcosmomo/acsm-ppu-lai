@@ -1,10 +1,10 @@
-import { getEpisode } from '../../../../../services/memory/cognitiveEpisodicMemoryService.js';
+import { getHcmFacade } from '../../../../../lib/acsm/hcmFacade.mjs';
 import { jsonError, jsonOk } from '../../_response.js';
 
 export async function GET(_request, { params }) {
   try {
     const { episodeId } = await params;
-    const episode = getEpisode(episodeId);
+    const episode = await getHcmFacade().getEpisode(episodeId);
     if (!episode) {
       const error = new Error('HCM episode not found.');
       error.status = 404;

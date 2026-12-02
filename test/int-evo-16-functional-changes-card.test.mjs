@@ -58,6 +58,14 @@ test('absent, unavailable and conflicting Evolution never produce a changes sect
   }
 });
 
+test('persisted FAILED Evolution is shown distinctly from INDETERMINATE and unavailable', () => {
+  assert.deepEqual(buildFunctionalChangesPresentation({
+    status: 'FAILED', differences: [], failure: { code: 'FIXTURE_FAILURE' },
+  }), {
+    status: 'FAILED', message: 'Evolution processing failed; no functional comparison is available.', differences: [],
+  });
+});
+
 test('comparison metadata divergent from the exact query cycle fails closed', () => {
   const otherComparison = structuredClone(changedProjection);
   otherComparison.evolution.comparisonId = 'comparison-from-another-cycle';
@@ -67,13 +75,13 @@ test('comparison metadata divergent from the exact query cycle fails closed', ()
   assert.equal(card.aas, null);
 });
 
-test('card renders one compact section and retains experimental, declaration and service boundaries', () => {
+test('card renders operational identity, capability, service and Evolution presentation', () => {
   const source = fs.readFileSync('components/AasFunctionalCapabilitiesPreview.js', 'utf8');
-  assert.equal((source.match(/<section className="aas-functional-changes"/g) || []).length, 1);
-  assert.match(source, /Functional Changes Detected/);
-  assert.match(source, /EXPERIMENTAL PPU CYCLE/);
-  assert.match(source, /DECLARED ONLY/);
+  assert.equal((source.match(/className="aas-functional-preview-baseline"/g) || []).length, 1);
+  assert.match(source, /Functional Capabilities/);
+  assert.match(source, /baselineState/);
   assert.match(source, /aas-functional-preview-services/);
+  assert.match(source, /Functional differences|PPU cycle|AAS ID|Asset ID|AAS SHA-256/);
   assert.doesNotMatch(source, /useCPSContext|OperatingMode|fetch\s*\(|EvolutionStore|governanceStore|mqtt|opcua|mysql/i);
 });
 

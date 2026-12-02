@@ -1,11 +1,11 @@
-import { registerDecision } from '../../../../services/memory/cognitiveEpisodicMemoryService.js';
+import { getHcmFacade } from '../../../../lib/acsm/hcmFacade.mjs';
 import { jsonError, jsonOk, readJsonBody } from '../_response.js';
 
 export async function POST(request) {
   try {
     const body = await readJsonBody(request);
     console.log('[HCM DECISION] request payload', body);
-    const result = registerDecision(body, {
+    const result = await getHcmFacade().registerDecision(body, {
       authenticatedIdentity: request.authenticatedIdentity || request.auth || null,
     });
     console.log('[HCM DECISION] response', {

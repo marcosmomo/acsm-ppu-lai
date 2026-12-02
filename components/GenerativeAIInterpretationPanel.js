@@ -2,33 +2,7 @@
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import AIAnalysisPanel from './AIAnalysisPanel';
-
-const stripVolatileFields = (value) => {
-  if (Array.isArray(value)) return value.map(stripVolatileFields);
-  if (!value || typeof value !== 'object') return value;
-
-  return Object.fromEntries(
-    Object.entries(value)
-      .filter(
-        ([key]) =>
-          ![
-            'ts',
-            'timestamp',
-            'generatedAt',
-            'updatedAt',
-            'lastUpdate',
-            'aiLastUpdate',
-          ].includes(key)
-      )
-      .map(([key, item]) => [key, stripVolatileFields(item)])
-  );
-};
-
-const hasPackageContent = (value) =>
-  value &&
-  typeof value === 'object' &&
-  !Array.isArray(value) &&
-  Object.keys(value).length > 0;
+import { buildInterpretationSignature } from '../lib/ai/interpretationRequest.mjs';
 
 function LoadingPanel({ title }) {
   return (
@@ -49,7 +23,7 @@ function LoadingPanel({ title }) {
   );
 }
 
-function ErrorPanel({ title, message }) {
+function ErrorPanel({ title, message, onRetry }) {
   return (
     <section
       style={{
@@ -65,6 +39,7 @@ function ErrorPanel({ title, message }) {
         Generative interpretation is unavailable. Existing analytics remain unchanged.
       </div>
       {message ? <div style={{ marginTop: 6, fontSize: 13 }}>{message}</div> : null}
+      <button type="button" onClick={onRetry} style={{ marginTop: 12 }}>Try again</button>
     </section>
   );
 }
@@ -80,17 +55,14 @@ export default function GenerativeAIInterpretationPanel({
   const [analysis, setAnalysis] = useState(null);
   const [status, setStatus] = useState('idle');
   const [error, setError] = useState('');
+  const [retrySequence, setRetrySequence] = useState(0);
   const lastSignatureRef = useRef('');
+  const requestSequenceRef = useRef(0);
+  const requestBodyRef = useRef(null);
+  requestBodyRef.current = { level, contextType, knowledgePackage, language, outputType };
 
   const requestSignature = useMemo(() => {
-    if (!hasPackageContent(knowledgePackage)) return '';
-    return JSON.stringify({
-      level,
-      contextType,
-      language,
-      outputType,
-      knowledgePackage: stripVolatileFields(knowledgePackage),
-    });
+    return buildInterpretationSignature({ level, contextType, language, outputType, knowledgePackage });
   }, [contextType, knowledgePackage, language, level, outputType]);
 
   useEffect(() => {
@@ -102,10 +74,12 @@ export default function GenerativeAIInterpretationPanel({
       return undefined;
     }
 
-    if (lastSignatureRef.current === requestSignature) return undefined;
-    lastSignatureRef.current = requestSignature;
+    const effectiveSignature = `${requestSignature}:${retrySequence}`;
+    if (lastSignatureRef.current === effectiveSignature) return undefined;
+    lastSignatureRef.current = effectiveSignature;
 
     const controller = new AbortController();
+    const requestSequence = ++requestSequenceRef.current;
     setStatus('loading');
     setError('');
 
@@ -116,13 +90,7 @@ export default function GenerativeAIInterpretationPanel({
           headers: {
             'Content-Type': 'application/json',
           },
-          body: JSON.stringify({
-            level,
-            contextType,
-            knowledgePackage,
-            language,
-            outputType,
-          }),
+          body: JSON.stringify(requestBodyRef.current),
           cache: 'no-store',
           signal: controller.signal,
         });
@@ -132,10 +100,11 @@ export default function GenerativeAIInterpretationPanel({
           throw new Error(payload?.error || 'Generative interpretation request failed.');
         }
 
+        if (requestSequence !== requestSequenceRef.current) return;
         setAnalysis(payload);
         setStatus('ready');
       } catch (err) {
-        if (err?.name === 'AbortError') return;
+        if (err?.name === 'AbortError' || requestSequence !== requestSequenceRef.current) return;
         setError(err?.message || 'Generative interpretation request failed.');
         setStatus('error');
       }
@@ -146,7 +115,7 @@ export default function GenerativeAIInterpretationPanel({
     return () => {
       controller.abort();
     };
-  }, [contextType, knowledgePackage, language, level, outputType, requestSignature]);
+  }, [requestSignature, retrySequence]);
 
   if (!requestSignature) {
     return (
@@ -164,16 +133,18 @@ export default function GenerativeAIInterpretationPanel({
   }
 
   if (status === 'error' && !analysis) {
-    return <ErrorPanel title={title} message={error} />;
+    return <ErrorPanel title={title} message={error} onRetry={() => setRetrySequence((value) => value + 1)} />;
   }
 
-  return (
+  return <div>
+    {status === 'loading' ? <div style={{ marginBottom: 8, color: '#64748b' }}>Updating interpretation; showing the previous valid result.</div> : null}
+    {status === 'error' ? <ErrorPanel title={title} message={`${error} Previous valid interpretation retained.`} onRetry={() => setRetrySequence((value) => value + 1)} /> : null}
     <AIAnalysisPanel
       analysis={analysis}
       mode="full"
       source={analysis?.fallback ? 'fallback' : 'live'}
       timestamp={analysis?.generatedAt || analysis?.timestamp}
-      title={title}
+      title={status === 'ready' ? title : `${title} (previous result)`}
     />
-  );
+  </div>;
 }

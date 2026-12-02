@@ -433,6 +433,441 @@ function SystemCognitiveMemory({ acsmId }) {
   );
 }
 
+const provenanceClassifications = (record) => {
+  const projection = record?.projection || {};
+  const candidates = [
+    projection?.provenance?.classification,
+    ...(Array.isArray(projection?.evidenceReferences)
+      ? projection.evidenceReferences.flatMap((reference) => [
+        reference?.classification,
+        reference?.before?.classification,
+        reference?.after?.classification,
+      ])
+      : []),
+    ...(projection?.human?.observations?.length || projection?.human?.decisions?.length || projection?.human?.feedback?.length
+      ? ['HUMAN']
+      : []),
+  ];
+  const known = ['SYNTHETIC', 'INFERRED', 'HUMAN', 'PHYSICAL'];
+  return [...new Set(candidates.map((value) => String(value || '').toUpperCase()).filter((value) => known.includes(value)))];
+};
+
+const SYSTEMIC_PROVENANCE = ['INFERRED', 'HUMAN', 'SYNTHETIC', 'PHYSICAL'];
+const NOT_AVAILABLE = 'NOT_AVAILABLE';
+const PROVENANCE_UNKNOWN = 'PROVENANCE UNKNOWN';
+const GAIN_FIELDS = new Set(['globalOEEGain', 'oeeGain', 'availabilityGain', 'performanceGain', 'qualityGain']);
+
+const contributionProvenance = (value, fallback) => {
+  const values = Array.isArray(value) ? value : [value];
+  const candidates = values.flatMap((entry) => [
+    entry?.classification,
+    entry?.provenance?.classification,
+    entry?.evidenceProvenance?.classification,
+    entry?.evidenceProvenance?.before?.classification,
+    entry?.evidenceProvenance?.after?.classification,
+  ]);
+  const normalized = [...new Set(
+    [...candidates, fallback]
+      .map((classification) => String(classification || '').toUpperCase())
+      .filter((classification) => SYSTEMIC_PROVENANCE.includes(classification))
+  )];
+  return normalized.length ? normalized : [PROVENANCE_UNKNOWN];
+};
+
+const labelize = (value) => String(value || '')
+  .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
+  .replace(/_/g, ' ')
+  .replace(/^./, (letter) => letter.toUpperCase());
+
+const formatContributionValue = (entry, key) => {
+  if (!GAIN_FIELDS.has(key)) return text(entry[key], NOT_AVAILABLE);
+  const unit = firstPresent(entry[`${key}Unit`], entry.gainUnit, entry.oeeGainUnit, entry.unit);
+  return `${text(entry[key], NOT_AVAILABLE)} (${unit ? text(unit) : 'UNIT UNKNOWN'})`;
+};
+
+const nestedReadableLines = (value, prefix = '', depth = 0) => {
+  if (depth > 2 || !value || typeof value !== 'object') return [];
+  return Object.entries(value).flatMap(([key, entryValue]) => {
+    const path = prefix ? `${prefix} ${labelize(key)}` : labelize(key);
+    if (hasValue(entryValue) && typeof entryValue !== 'object') return [`${path}: ${text(entryValue)}`];
+    return nestedReadableLines(entryValue, path, depth + 1);
+  });
+};
+
+const readableContribution = (value, preferredKeys = [], emptyText = NOT_AVAILABLE) => {
+  if (!hasValue(value) || (Array.isArray(value) && !value.length) || (hasObject(value) && !Object.keys(value).length)) {
+    return emptyText;
+  }
+  const values = Array.isArray(value) ? value : [value];
+  const lines = values.slice(-3).flatMap((entry) => {
+    if (typeof entry !== 'object' || entry === null) return [text(entry, NOT_AVAILABLE)];
+    const keys = [...preferredKeys, ...Object.keys(entry)].filter((key, index, all) => all.indexOf(key) === index);
+    const directLines = keys
+      .filter((key) => hasValue(entry[key]) && typeof entry[key] !== 'object')
+      .slice(0, 4)
+      .map((key) => `${labelize(key)}: ${formatContributionValue(entry, key)}`);
+    return directLines.length ? directLines : nestedReadableLines(entry).slice(0, 4);
+  });
+  return lines.length ? lines.join('\n') : text(value, emptyText);
+};
+
+function ProvenanceBadges({ classifications }) {
+  return (
+    <div className={styles.systemicBadges} aria-label="Contribution provenance">
+      {classifications.map((classification) => (
+        <span
+          key={classification}
+          className={`${styles.systemicBadge} ${styles[`provenance${classification[0]}${classification.slice(1).toLowerCase()}`] || ''}`}
+        >
+          {classification}
+        </span>
+      ))}
+    </div>
+  );
+}
+
+function SystemicContribution({ label, value, provenance, compact = false, json = false, preferredKeys = [], emptyText = NOT_AVAILABLE }) {
+  const available = hasValue(value) && (!Array.isArray(value) || value.length) && (!hasObject(value) || Object.keys(value).length);
+  return (
+    <article className={`${styles.systemicContribution} ${compact ? styles.systemicContributionCompact : ''}`.trim()}>
+      <div className={styles.systemicContributionHeader}>
+        <span className={styles.label}>{label}</span>
+        <ProvenanceBadges classifications={provenance} />
+      </div>
+      <div className={`${styles.systemicReadableSummary} ${available ? '' : styles.systemicUnavailable}`.trim()}>
+        {readableContribution(value, preferredKeys, emptyText)}
+      </div>
+      {json && available ? (
+        <details className={styles.systemicJson}>
+          <summary>View JSON</summary>
+          <pre>{JSON.stringify(value, null, 2)}</pre>
+        </details>
+      ) : null}
+    </article>
+  );
+}
+
+const systemicDecisionContext = (record, search) => {
+  const projection = record?.projection || {};
+  const learning = projection?.cognitive?.learning || {};
+  const reasoning = projection?.cognitive?.reasoning || {};
+  const prediction = projection?.cognitive?.prediction || {};
+  const recommendation = projection?.cognitive?.recommendation;
+  const latestDecision = asArray(projection?.human?.decisions).at(-1) || {};
+  return {
+    cpsId: record?.identity?.cpsId || 'cpslai1',
+    currentEpisodeId: record?.identity?.episodeId,
+    currentKnowledgeId: record?.identity?.knowledgeId,
+    operationalState: firstPresent(reasoning?.operationalState, reasoning?.physicalOperationalState, prediction?.expectedState, learning?.state),
+    dominantLoss: firstPresent(reasoning?.dominantLoss, learning?.dominantLoss),
+    oee: firstPresent(reasoning?.oee, prediction?.oee, prediction?.predictedOEE, learning?.oee),
+    trend: firstPresent(learning?.trend, prediction?.trend),
+    learningPattern: firstPresent(learning?.learningPattern, learning?.dominantPattern, learning?.pattern),
+    recommendation: text(recommendation, ''),
+    decision: text(firstPresent(latestDecision?.action, latestDecision?.decision, latestDecision?.recommendation), ''),
+    search,
+  };
+};
+
+function SystemicExperienceDecisionSupport({ record, scopeCpsId = 'cpslai1' }) {
+  const [search, setSearch] = useState('');
+  const [submittedSearch, setSubmittedSearch] = useState('');
+  const [state, setState] = useState({ loading: false, error: '', result: null });
+  const context = useMemo(() => systemicDecisionContext(record, submittedSearch), [record, submittedSearch]);
+
+  useEffect(() => {
+    if (!record || !['cpslai1', 'cpslai2', 'cpslai3'].includes(normalizeCpsId(context.cpsId))) {
+      setState({ loading: false, error: '', result: null });
+      return undefined;
+    }
+    const controller = new AbortController();
+    const params = new URLSearchParams({ cpsId: scopeCpsId, contextCpsId: normalizeCpsId(context.cpsId), limit: '5' });
+    Object.entries(context).forEach(([key, value]) => {
+      if (hasValue(value)) params.set(key, String(value));
+    });
+    setState((current) => ({ ...current, loading: true, error: '' }));
+    fetch(`/api/hcm/level2/decision-support?${params}`, { cache: 'no-store', signal: controller.signal })
+      .then(async (response) => {
+        const body = await response.json().catch(() => null);
+        if (!response.ok || !body?.ok) throw new Error(body?.error || 'Systemic Decision Support failed.');
+        return body.decisionSupport;
+      })
+      .then((result) => setState({ loading: false, error: '', result }))
+      .catch((error) => {
+        if (error?.name !== 'AbortError') setState({ loading: false, error: error?.message || 'Systemic Decision Support failed.', result: null });
+      });
+    return () => controller.abort();
+  }, [context, record, scopeCpsId]);
+
+  const experiences = asArray(state.result?.experiences);
+  const recommendations = asArray(state.result?.recommendations);
+  return (
+    <section className={styles.systemicDecisionSupport} aria-label="Experience Retrieval & Decision Support">
+      <div className={styles.systemicDecisionSupportHeader}>
+        <div>
+          <span className={styles.eyebrow}>Read-only historical evidence</span>
+          <h3>Experience Retrieval &amp; Decision Support</h3>
+        </div>
+        <span className={styles.systemicStatus}>{scopeCpsId === 'all' ? 'All LAI CPS' : formatSystemicCps(scopeCpsId)}</span>
+      </div>
+      <p className={styles.systemicDecisionNotice}>Persisted systemic HCM evidence only. Historical effectiveness does not prove physical success and no action is executed.</p>
+      <form
+        className={styles.systemicSearch}
+        onSubmit={(event) => {
+          event.preventDefault();
+          setSubmittedSearch(search.trim());
+        }}
+      >
+        <label>
+          <span className={styles.label}>Search Learning, Reasoning, recommendation or decision history</span>
+          <input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Example: stable_operation or performance" />
+        </label>
+        <button type="submit" className={styles.systemicRefresh} disabled={state.loading}>Search</button>
+      </form>
+      {state.loading ? <div className={styles.empty}>Searching consolidated systemic experiences…</div> : null}
+      {state.error ? <div className={styles.systemicError} role="alert">Decision support unavailable: {state.error}</div> : null}
+      {!state.loading && !state.error && state.result?.status === 'NO_MATCHING_EXPERIENCE' ? (
+        <div className={styles.empty}>NO_MATCHING_EXPERIENCE</div>
+      ) : null}
+      {experiences.length ? (
+        <div className={styles.systemicExperienceList}>
+          {experiences.map((experience) => (
+            <article className={styles.systemicExperienceCard} key={`${experience.episodeId}:${experience.knowledgeId}`}>
+              <div className={styles.systemicExperienceHeader}>
+                <strong>Similarity {num(experience.similarity?.score)} / 100</strong>
+                <ProvenanceBadges classifications={experience.provenance || [PROVENANCE_UNKNOWN]} />
+              </div>
+              <div className={styles.systemicExperienceMeta}>
+                <span>Origin: {formatSystemicCps(experience.cpsId)}</span>
+                <span>Episode: {experience.episodeId || NOT_AVAILABLE}</span>
+                <span>Knowledge: {experience.knowledgeId || NOT_AVAILABLE}</span>
+                <span>Revision: r{experience.revision || 1}</span>
+              </div>
+              <p className={styles.systemicMatchReason}>{experience.similarity?.justification || NOT_AVAILABLE}</p>
+              <div className={styles.systemicHistoricalRecommendation}>
+                <span className={styles.label}>Persisted historical recommendation</span>
+                <p>{experience.historicalRecommendation || NOT_AVAILABLE}</p>
+              </div>
+              <div className={styles.systemicDecisionHistory}>
+                <span className={styles.label}>Persisted decision history</span>
+                <p>{readableContribution(experience.decisionHistory, ['action', 'rationale', 'decidedBy'])}</p>
+              </div>
+              {experience.effectiveness ? (
+                <div className={styles.systemicEffectivenessNotice}>
+                  <strong>Effectiveness: {experience.effectiveness.result || NOT_AVAILABLE}</strong>
+                  <span>{experience.effectiveness.interpretation}</span>
+                </div>
+              ) : <div className={styles.systemicUnavailable}>Effectiveness: {NOT_AVAILABLE}</div>}
+            </article>
+          ))}
+        </div>
+      ) : null}
+      {recommendations.length ? (
+        <div className={styles.systemicSupportedRecommendations}>
+          <span className={styles.label}>Recommendations grounded in matching history</span>
+          {recommendations.map((item) => (
+            <div key={`${item.episodeId}:${item.knowledgeId}:${item.recommendation}`}>
+              <strong>{item.recommendation}</strong>
+              <span>Historical reference only · {formatSystemicCps(item.cpsId)} · {item.episodeId} · {item.knowledgeId} · r{item.revision}</span>
+            </div>
+          ))}
+        </div>
+      ) : null}
+    </section>
+  );
+}
+
+function SystemicHcmKnowledgePanel() {
+  const [cpsFilter, setCpsFilter] = useState('cpslai1');
+  const [selectedEpisodeKey, setSelectedEpisodeKey] = useState('');
+  const [refreshKey, setRefreshKey] = useState(0);
+  const [state, setState] = useState({ loading: true, records: [], supportedCpsIds: ['cpslai1', 'cpslai2', 'cpslai3'], error: '' });
+
+  useEffect(() => {
+    const controller = new AbortController();
+    const load = async () => {
+      setState((previous) => ({ ...previous, loading: true, error: '' }));
+      try {
+        const response = await fetch(`/api/hcm/level2?cpsId=${encodeURIComponent(cpsFilter)}`, {
+          cache: 'no-store',
+          signal: controller.signal,
+        });
+        const payload = await response.json().catch(() => null);
+        if (!response.ok || !payload?.ok) throw new Error(payload?.error || `HCM query failed (${response.status}).`);
+        setState({
+          loading: false,
+          records: Array.isArray(payload.records) ? payload.records : [],
+          supportedCpsIds: Array.isArray(payload.supportedCpsIds) && payload.supportedCpsIds.length
+            ? payload.supportedCpsIds
+            : [payload.cpsId || cpsFilter],
+          error: '',
+        });
+      } catch (error) {
+        if (error?.name === 'AbortError') return;
+        setState((previous) => ({ ...previous, loading: false, error: error?.message || 'HCM query failed.' }));
+      }
+    };
+    load();
+    return () => controller.abort();
+  }, [cpsFilter, refreshKey]);
+
+  const episodeGroups = useMemo(() => {
+    const groups = new Map();
+    state.records.forEach((record) => {
+      const episodeId = record?.identity?.episodeId;
+      if (!episodeId) return;
+      const groupKey = `${record?.identity?.cpsId || PROVENANCE_UNKNOWN}:${episodeId}`;
+      const group = groups.get(groupKey) || [];
+      group.push(record);
+      groups.set(groupKey, group);
+    });
+    return [...groups.entries()].map(([groupKey, records]) => ({
+      groupKey,
+      episodeId: records[0]?.identity?.episodeId,
+      cpsId: records[0]?.identity?.cpsId,
+      records,
+      latest: [...records].sort((a, b) => Date.parse(b?.lastSeenAt || 0) - Date.parse(a?.lastSeenAt || 0))[0],
+    })).sort((a, b) => Date.parse(b.latest?.projection?.origin?.episodeClosedAt || b.latest?.lastSeenAt || 0) - Date.parse(a.latest?.projection?.origin?.episodeClosedAt || a.latest?.lastSeenAt || 0));
+  }, [state.records]);
+  const filterOptions = useMemo(() => ['all', ...state.supportedCpsIds], [state.supportedCpsIds]);
+
+  useEffect(() => {
+    if (!episodeGroups.some((group) => group.groupKey === selectedEpisodeKey)) {
+      setSelectedEpisodeKey(episodeGroups[0]?.groupKey || '');
+    }
+  }, [episodeGroups, selectedEpisodeKey]);
+
+  const selectedGroup = episodeGroups.find((group) => group.groupKey === selectedEpisodeKey);
+  const scopeSupported = cpsFilter === 'all' || state.supportedCpsIds.includes(cpsFilter);
+  return (
+    <Card title="System-Level Hierarchical Cognitive Memory">
+      <div className={styles.systemicToolbar}>
+        <label className={styles.systemicFilter}>
+          <span className={styles.label}>Filter by CPS</span>
+          <select value={cpsFilter} onChange={(event) => setCpsFilter(event.target.value)}>
+            {filterOptions.map((cpsId) => <option key={cpsId} value={cpsId}>{formatSystemicCps(cpsId)}</option>)}
+          </select>
+        </label>
+        <label className={styles.systemicFilter}>
+          <span className={styles.label}>Select Episode</span>
+          <select
+            value={selectedEpisodeKey}
+            onChange={(event) => setSelectedEpisodeKey(event.target.value)}
+            disabled={!episodeGroups.length}
+          >
+            {episodeGroups.map((group) => {
+              const projection = group.latest?.projection || {};
+              const status = projection?.origin?.episodeStatus || NOT_AVAILABLE;
+              const date = dateText(projection?.origin?.episodeClosedAt || projection?.origin?.episodeStartedAt);
+              return <option key={group.groupKey} value={group.groupKey}>{`${formatSystemicCps(group.cpsId)} · ${group.episodeId} · ${status} · ${date} · ${group.records.length} knowledge`}</option>;
+            })}
+          </select>
+        </label>
+        <button type="button" className={styles.systemicRefresh} onClick={() => setRefreshKey((value) => value + 1)} disabled={state.loading}>
+          {state.loading ? 'Refreshing…' : 'Refresh'}
+        </button>
+      </div>
+
+      {state.loading ? <div className={styles.empty}>Loading consolidated HCM knowledge…</div> : null}
+      {!state.loading && state.error ? <div className={styles.systemicError} role="alert">Unable to load system HCM knowledge: {state.error}</div> : null}
+      {!state.loading && !state.error && !scopeSupported ? (
+        <div className={styles.empty}>Systemic consolidation is currently enabled for {state.supportedCpsIds.map(formatSystemicCps).join(', ')} only.</div>
+      ) : null}
+      {!state.loading && !state.error && scopeSupported && !state.records.length ? (
+        <div className={styles.empty}>No eligible, episode-associated system HCM knowledge is available for {formatSystemicCps(cpsFilter)}.</div>
+      ) : null}
+
+      {!state.loading && !state.error && state.records.length ? (
+        <>
+          <div className={styles.tableWrap}>
+            <table className={styles.table}>
+              <thead><tr><th>Origin CPS</th><th>Episode</th><th>Knowledge</th><th>Status</th><th>Date</th><th>Provenance</th><th>Revision</th></tr></thead>
+              <tbody>
+                {state.records.map((record) => {
+                  const projection = record?.projection || {};
+                  const recordGroupKey = `${record?.identity?.cpsId || PROVENANCE_UNKNOWN}:${record?.identity?.episodeId}`;
+                  const selected = recordGroupKey === selectedEpisodeKey;
+                  const classes = provenanceClassifications(record);
+                  return (
+                    <tr
+                      key={record.recordId}
+                      className={selected ? styles.systemicSelectedRow : ''}
+                      onClick={() => setSelectedEpisodeKey(recordGroupKey)}
+                    >
+                      <td>{formatSystemicCps(record?.identity?.cpsId)}</td>
+                      <td><button type="button" className={styles.systemicIdButton} onClick={() => setSelectedEpisodeKey(recordGroupKey)}>{record?.identity?.episodeId}</button></td>
+                      <td>{record?.identity?.knowledgeId}</td>
+                      <td>{projection?.origin?.episodeStatus || NOT_AVAILABLE}</td>
+                      <td>{dateText(projection?.origin?.episodeClosedAt || projection?.origin?.knowledgeCreatedAt)}</td>
+                      <td><div className={styles.systemicBadges}>{classes.length ? classes.map((classification) => (
+                        <span key={classification} className={`${styles.systemicBadge} ${styles[`provenance${classification[0]}${classification.slice(1).toLowerCase()}`] || ''}`}>{classification}</span>
+                      )) : <span className={styles.systemicBadge}>{PROVENANCE_UNKNOWN}</span>}</div></td>
+                      <td>r{record?.revision || 1}</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+
+          {selectedGroup ? (
+            <div className={styles.systemicDetails}>
+              <div className={styles.systemicDetailsHeader}>
+                <div><span className={styles.eyebrow}>Selected episode</span><h3>{selectedGroup.episodeId}</h3></div>
+                <span className={styles.systemicStatus}>{selectedGroup.latest?.projection?.origin?.episodeStatus || NOT_AVAILABLE}</span>
+              </div>
+              {selectedGroup.records.map((record) => {
+                const projection = record.projection || {};
+                const provenance = projection.provenance || {};
+                const human = projection.human || {};
+                const classifications = provenanceClassifications(record);
+                const inferredFallback = provenance?.classification;
+                return (
+                  <section className={styles.systemicKnowledgeRecord} key={record.recordId}>
+                    <div className={styles.systemicRecordMeta}>
+                      <Field label="Origin CPS" value={formatSystemicCps(record.identity?.cpsId)} />
+                      <Field label="Knowledge ID" value={record.identity?.knowledgeId} />
+                      <Field label="Created" value={dateText(projection.origin?.knowledgeCreatedAt)} />
+                      <Field label="Revision" value={`r${record.revision || 1}`} />
+                    </div>
+                    <div className={styles.systemicBadges}>
+                      {(classifications.length ? classifications : [PROVENANCE_UNKNOWN]).map((classification) => (
+                        <span key={classification} className={`${styles.systemicBadge} ${styles[`provenance${classification[0]}${classification.slice(1).toLowerCase()}`] || ''}`}>{classification}</span>
+                      ))}
+                      {classifications.includes('SYNTHETIC') ? <span className={styles.systemicSafetyNote}>Synthetic evidence — not physical measurements</span> : null}
+                    </div>
+                    <div className={styles.systemicCompactGrid}>
+                      <SystemicContribution label="Learning" value={projection.cognitive?.learning} provenance={contributionProvenance(projection.cognitive?.learning, inferredFallback)} compact preferredKeys={['learningPattern', 'pattern', 'summary']} />
+                      <SystemicContribution label="Reasoning" value={projection.cognitive?.reasoning} provenance={contributionProvenance(projection.cognitive?.reasoning, inferredFallback)} compact preferredKeys={['dominantLoss', 'probableCause', 'rationale']} />
+                      <SystemicContribution label="Prediction" value={projection.cognitive?.prediction} provenance={contributionProvenance(projection.cognitive?.prediction, inferredFallback)} compact preferredKeys={['predictedValue', 'horizon', 'risk']} />
+                      <SystemicContribution label="Recommendation" value={projection.cognitive?.recommendation} provenance={contributionProvenance(projection.cognitive?.recommendation, inferredFallback)} compact preferredKeys={['text', 'recommendation', 'action']} />
+                    </div>
+                    <SystemicContribution label="Human Observation" value={human.observations} provenance={contributionProvenance(human.observations, 'HUMAN')} compact preferredKeys={['observation', 'summary', 'timestamp']} />
+                    <div className={styles.systemicOutcomeGrid}>
+                      <SystemicContribution label="Decision" value={human.decisions} provenance={contributionProvenance(human.decisions, 'HUMAN')} json preferredKeys={['action', 'rationale', 'decidedBy', 'timestamp']} />
+                      <SystemicContribution label="Feedback" value={human.feedback} provenance={contributionProvenance(human.feedback, 'HUMAN')} json preferredKeys={['result', 'observation', 'summary', 'timestamp']} />
+                      <SystemicContribution label="Effectiveness" value={projection.effectiveness} provenance={contributionProvenance(projection.effectiveness)} json preferredKeys={['result', 'experienceLearned', 'globalOEEGain', 'oeeGain']} />
+                    </div>
+                    <SystemicContribution label="Original Evidence References" value={projection.evidenceReferences} provenance={contributionProvenance(projection.evidenceReferences)} compact emptyText="NOT_AVAILABLE — no persisted evidence references" />
+                  </section>
+                );
+              })}
+              <SystemicExperienceDecisionSupport record={selectedGroup.latest} scopeCpsId={cpsFilter} />
+            </div>
+          ) : null}
+        </>
+      ) : null}
+    </Card>
+  );
+}
+
+const formatSystemicCps = (cpsId) => ({
+  all: 'All CPS (consolidated)',
+  cpslai1: 'CPS-LAI-01',
+  cpslai2: 'CPS-LAI-02',
+  cpslai3: 'CPS-LAI-03',
+}[normalizeCpsId(cpsId)] || text(cpsId));
+
 function AnalyticsSystemContent() {
   const {
     acsmConfig,
@@ -593,6 +1028,8 @@ function AnalyticsSystemContent() {
         <Card title="System Cognitive Memory">
           <SystemCognitiveMemory acsmId={config?.id || activeAcsm.id} />
         </Card>
+
+        <SystemicHcmKnowledgePanel />
 
         <GenerativeAIInterpretationPanel
           level="level2"

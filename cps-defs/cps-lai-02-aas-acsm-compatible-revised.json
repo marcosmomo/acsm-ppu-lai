@@ -10,7 +10,8 @@
       "description": [
         {
           "language": "en",
-          "text": "AAS operacional revisado do CPS-LAI-02, preparado para descoberta, visualização, ciclo de vida PPU e governança da ACSM-PPU-LAI. Bindings físicos internos aguardam confirmação no LAI."
+          "text": "AAS operacional revisado do CPS-LAI-02, preparado para descoberta, visualização, ciclo de vida PPU e governança da ACSM-PPU-LAI. Bindings físicos internos aguardam confirmação no LAI.",
+          "namesid": "Siemens - FESTO Joining Station LAI - S7-1500 PLC - OPC UA Server - MQTT Client"
         }
       ],
       "assetInformation": {

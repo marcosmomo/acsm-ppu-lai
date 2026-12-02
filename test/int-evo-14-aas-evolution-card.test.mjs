@@ -65,8 +65,10 @@ test('card remains selection-free, mode-independent, read-only, and governance-n
   const plug = fs.readFileSync('components/PlugFase.js', 'utf8');
   const governance = fs.readFileSync('services/governance/governanceStore.js', 'utf8');
   assert.doesNotMatch(component, /<select|useState|OperatingMode|fetch\s*\(|plugCPS|Play-gate|EvolutionStore|governanceStore/i);
-  assert.match(component, /EXPERIMENTAL PPU CYCLE/);
+  assert.match(component, /AAS Functional Capabilities/);
+  assert.match(component, /Evolution state/);
   assert.match(component, /Total/);
-  assert.match(plug, /<ExperimentalAasCycleDemo cpsId=\{cps\.id\} \/>/);
+  assert.match(plug, /<CpsFunctionalityPanel/);
+  assert.doesNotMatch(plug, /ExperimentalAasCycleDemo/);
   assert.match(governance, /human-operator/);
 });

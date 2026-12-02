@@ -17,6 +17,7 @@ const generator = byId.get('cpslai1_synthetic_generator');
 const normalizer = byId.get('cpslai1_synthetic_normalize');
 const metrics = byId.get('cpslai1_synthetic_metrics');
 const snapshot = byId.get('cpslai1_synthetic_snapshot');
+const publishGate = byId.get('cpslai1_synthetic_publish_gate');
 const contractAdapter = byId.get('cpslai1_operational_contract_adapter');
 
 function context() {
@@ -53,6 +54,16 @@ function runScenario(scenario, durationMs, stepMs = 250) {
 function parsed(msg) {
   assert.ok(msg, 'expected output message');
   return typeof msg.payload === 'string' ? JSON.parse(msg.payload) : msg.payload;
+}
+
+function gateSnapshot(outputs, state) {
+  const published = [];
+  for (const message of outputs.slice(0, 3)) {
+    const result = invoke(publishGate, message, state);
+    const values = Array.isArray(result?.[0]) ? result[0] : result ? [result] : [];
+    published.push(...values.filter(Boolean));
+  }
+  return published;
 }
 
 test('flow is disabled and its four publishers use the principal operational broker', () => {
@@ -95,6 +106,41 @@ test('start, stop and restart are manual; restart clears only synthetic state', 
   const stopped = parsed(invoke(controller, { payload: { command: 'stop' }, _syntheticNowMs: 2000 }, state));
   assert.equal(stopped.eventType, 'SCENARIO_STOPPED');
   assert.equal(state.get('cpslai1_synthetic_active'), false);
+});
+
+test('publication gate keeps 250 ms simulation ticks and emits periodic bundles near 2000 ms', () => {
+  const state = context();
+  start(state, 'normal');
+  const publicationTimes = [];
+  for (let elapsed = 0; elapsed <= 6500; elapsed += 250) {
+    const outputs = step(state, 'normal', elapsed);
+    const published = gateSnapshot(outputs, state);
+    const data = published.find((message) => message.topic.endsWith('/data'));
+    if (data) publicationTimes.push(Date.parse(parsed(data).timestamp));
+    assert.equal(published.length === 0 || published.length === 3, true);
+  }
+  const intervals = publicationTimes.slice(1).map((value, index) => value - publicationTimes[index]);
+  assert.deepEqual(intervals, [250, 2000, 2000, 2000]);
+  assert.equal(intervals[0] < 2000, true, 'initial UNKNOWN → RUNNING transition remains immediate');
+  assert.equal(byId.get('cpslai1_synthetic_tick').repeat, '0.25');
+});
+
+test('publication gate immediately releases alarm and operational state transitions', () => {
+  const state = context();
+  start(state, 'normal');
+  gateSnapshot(step(state, 'normal', 0), state);
+  gateSnapshot(step(state, 'normal', 250), state);
+  assert.equal(gateSnapshot(step(state, 'normal', 500), state).length, 0);
+
+  start(state, 'alarm', 1250);
+  const alarmPublished = gateSnapshot(step(state, 'alarm', 0, 1250), state);
+  assert.equal(alarmPublished.length, 3);
+  assert.equal(parsed(alarmPublished.find((message) => message.topic.endsWith('/data'))).data.AlarmSignal, true);
+
+  start(state, 'maintenance', 1500);
+  const maintenancePublished = gateSnapshot(step(state, 'maintenance', 0, 1500), state);
+  assert.equal(maintenancePublished.length, 3);
+  assert.equal(parsed(maintenancePublished.find((message) => message.topic.endsWith('/status'))).operationalState, 'MAINTENANCE');
 });
 
 test('normal sequence Entry → Middle → Exit counts completed cycles and preserves OEE formulas', () => {

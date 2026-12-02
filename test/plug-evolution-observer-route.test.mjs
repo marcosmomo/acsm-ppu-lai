@@ -151,6 +151,9 @@ test('first accepted Plug reports documentary BASELINE and leaves governance pen
   assert.equal(evaluateLifecyclePlayGate({ cpsId: CPS_ID, profile: response.body.activeProfile, plugState: { assets: [{ cps: { cpsId: CPS_ID, lifecyclePhase: 'plug' } }] } }).ok, false);
   const comparisons = await (await readEvolutionStore(root)).listComparisons({ cpsId: CPS_ID });
   assert.equal(comparisons.length, 1);
+  assert.equal(comparisons[0].profileId, response.body.activeProfile.profileId);
+  const evolutionDocument = await (await readEvolutionStore(root)).inspect();
+  assert.equal(Object.values(evolutionDocument.snapshots)[0].profileId, response.body.activeProfile.profileId);
 }));
 
 test('Replug changes are observed as NO_CHANGE, ADDED, REMOVED and CHANGED without affecting approval', async () => isolated(async (root) => {
@@ -200,6 +203,8 @@ test('AAS identity mismatch fails observationally and records failure after Plug
   const failures = await (await readEvolutionStore(root)).listObserverFailures({ cpsId: CPS_ID });
   assert.equal(failures.length, 1);
   assert.equal(failures[0].plugEventId, 'identity-mismatch');
+  assert.equal(failures[0].plugCycleId, response.body.activeProfile.plugCycleId);
+  assert.equal(failures[0].profileId, response.body.activeProfile.profileId);
 }));
 
 test('same-event retry is idempotent and concurrent retries do not create duplicate profiles or snapshots', async () => isolated(async (root) => {
@@ -256,8 +261,8 @@ test('enabled observer rejects a different Plug event while a cycle is active in
 }));
 
 test('historical approval is not reused: new Plug cycle is pending and Play stays blocked', async () => isolated(async (root) => {
-  const old = createGovernanceProfileForPlug(CPS_ID, { id: CPS_ID }, { plugEventId: 'old-event' }).profile;
-  approveGovernanceProfile(CPS_ID, 'isolated-human');
+  const old = (await createGovernanceProfileForPlug(CPS_ID, { id: CPS_ID }, { plugEventId: 'old-event' })).profile;
+  await approveGovernanceProfile(CPS_ID, 'isolated-human');
   closeGovernancePlugCycle(CPS_ID, 'isolated-logical-unplug');
   const observer = await makeObserver(root);
   const { handler } = routeHarness({ observer });

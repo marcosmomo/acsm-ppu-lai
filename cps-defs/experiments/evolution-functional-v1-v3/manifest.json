@@ -1,0 +1,194 @@
+{
+  "schemaVersion": "acsm-evolution-experiment-manifest/1.0",
+  "scenarioType": "EXPERIMENTAL_FUNCTIONAL_DECLARATIONS_ONLY",
+  "operational": false,
+  "physicalImplementationEvidence": false,
+  "matrix": [
+    {
+      "cpsId": "cpslai1",
+      "authorizedReferenceId": "cpslai1-official-revised-aas",
+      "authorizedDocumentHash": "b5ca586f90662dbebf5d829d92c2e53d342301b1378fb4ed0223641091ade692",
+      "removedOriginalCapabilityInV3": "PieceSeparation",
+      "versions": {
+        "v1": {
+          "filename": "cpslai1-V1.json",
+          "aasId": "urn:ufsc:lai:ppu:cps-lai-01:aas",
+          "assetId": "urn:ufsc:lai:asset:cps-lai-01:distribution-conveyor",
+          "version": "1",
+          "revision": "1",
+          "documentHash": "62c7cba9eca9cbdbaa35d9ef11920e03a9d8ec842295966fc40e0faedccb3256",
+          "functionalHash": "c14aa9caa5cc283b3260a3f14c6d490834ab116eb315cf0ba65cfff8af330df7",
+          "capabilityCount": 5,
+          "serviceCount": 13,
+          "completeness": "COMPLETE_WITH_WARNINGS"
+        },
+        "v2": {
+          "filename": "cpslai1-V2.json",
+          "aasId": "urn:ufsc:lai:ppu:cps-lai-01:aas",
+          "assetId": "urn:ufsc:lai:asset:cps-lai-01:distribution-conveyor",
+          "version": "1",
+          "revision": "2",
+          "documentHash": "0dc7a252a395427d771ffe5989a3b2f8ca0bcb68681cf73ee04aeb43ef42e6ab",
+          "functionalHash": "6a2073268965fcab15129e0923f87f786d71eef41c5aba271ce05f076148d373",
+          "capabilityCount": 6,
+          "serviceCount": 13,
+          "completeness": "COMPLETE_WITH_WARNINGS"
+        },
+        "v3": {
+          "filename": "cpslai1-V3.json",
+          "aasId": "urn:ufsc:lai:ppu:cps-lai-01:aas",
+          "assetId": "urn:ufsc:lai:asset:cps-lai-01:distribution-conveyor",
+          "version": "1",
+          "revision": "3",
+          "documentHash": "0f24eb97980be8b231a8f8b5be2735e6e1a605cd3b2524e5421da7b8e58c6e42",
+          "functionalHash": "0801e4bcb69c05d24c923721c1d53ac1d9dd5766728a70a60869169b5ebe6cde",
+          "capabilityCount": 5,
+          "serviceCount": 13,
+          "completeness": "COMPLETE_WITH_WARNINGS"
+        }
+      },
+      "comparisons": {
+        "v1Baseline": {
+          "status": "BASELINE",
+          "differences": []
+        },
+        "v1ToV2": {
+          "status": "CHANGED",
+          "differences": [
+            "ADDED"
+          ]
+        },
+        "v2ToV3": {
+          "status": "CHANGED",
+          "differences": [
+            "REMOVED"
+          ]
+        }
+      }
+    },
+    {
+      "cpsId": "cpslai2",
+      "authorizedReferenceId": "cpslai2-official-revised-aas",
+      "authorizedDocumentHash": "215f4d54a253190d4fc5abb1a8a2a1a1b244a23388c8b843b827335901a2079e",
+      "removedOriginalCapabilityInV3": "Joining",
+      "versions": {
+        "v1": {
+          "filename": "cpslai2-V1.json",
+          "aasId": "urn:ufsc:lai:ppu:cps-lai-02:aas",
+          "assetId": "urn:ufsc:lai:asset:cps-lai-02:joining-station",
+          "version": "1",
+          "revision": "1",
+          "documentHash": "a03d0a366651a0c1be7f3500dfe2fdc77d91c621166c996d1cbc57a2590d64ac",
+          "functionalHash": "85505402897f1b8a69440bb2567bcaa166fea7622d96fc5fcffb2eabb680180c",
+          "capabilityCount": 1,
+          "serviceCount": 3,
+          "completeness": "COMPLETE_WITH_WARNINGS"
+        },
+        "v2": {
+          "filename": "cpslai2-V2.json",
+          "aasId": "urn:ufsc:lai:ppu:cps-lai-02:aas",
+          "assetId": "urn:ufsc:lai:asset:cps-lai-02:joining-station",
+          "version": "1",
+          "revision": "2",
+          "documentHash": "b7f8b964e07436b5fcc79a1314a992e22656cc523ac9540bdf319de4e44906be",
+          "functionalHash": "c7a339fea9b1f83ebcf4e6eb32109b3ece77ed773f992e71c34183d5f9f2917b",
+          "capabilityCount": 2,
+          "serviceCount": 3,
+          "completeness": "COMPLETE_WITH_WARNINGS"
+        },
+        "v3": {
+          "filename": "cpslai2-V3.json",
+          "aasId": "urn:ufsc:lai:ppu:cps-lai-02:aas",
+          "assetId": "urn:ufsc:lai:asset:cps-lai-02:joining-station",
+          "version": "1",
+          "revision": "3",
+          "documentHash": "2cf0b1bb923eddbcb011c9e68ef4b46e41dd3d8423be78d3e88fc26d687921c4",
+          "functionalHash": "b0a17be05ebb44a75cc5327d5d31c390fa3c58e5c6e683712ac8056844636fee",
+          "capabilityCount": 1,
+          "serviceCount": 3,
+          "completeness": "COMPLETE_WITH_WARNINGS"
+        }
+      },
+      "comparisons": {
+        "v1Baseline": {
+          "status": "BASELINE",
+          "differences": []
+        },
+        "v1ToV2": {
+          "status": "CHANGED",
+          "differences": [
+            "ADDED"
+          ]
+        },
+        "v2ToV3": {
+          "status": "CHANGED",
+          "differences": [
+            "REMOVED"
+          ]
+        }
+      }
+    },
+    {
+      "cpsId": "cpslai3",
+      "authorizedReferenceId": "cpslai3-official-revised-aas",
+      "authorizedDocumentHash": "0c388cd392ee0d385ae01ab38f6f94c7b7d2cd5224eb05a3c9b8fe372e097d9e",
+      "removedOriginalCapabilityInV3": "PieceClassification",
+      "versions": {
+        "v1": {
+          "filename": "cpslai3-V1.json",
+          "aasId": "urn:ufsc:lai:ppu:cps-lai-03:aas",
+          "assetId": "urn:ufsc:lai:asset:cps-lai-03:sorting",
+          "version": "1",
+          "revision": "1",
+          "documentHash": "2d26c85e1c7cc37a54af12f4ac7523a36611e895f5defd3018807436082f1d21",
+          "functionalHash": "15ed539682c565704356b01ac9b030e2fe82781cfa73cf79bff3fc8bcf0754d6",
+          "capabilityCount": 6,
+          "serviceCount": 13,
+          "completeness": "COMPLETE_WITH_WARNINGS"
+        },
+        "v2": {
+          "filename": "cpslai3-V2.json",
+          "aasId": "urn:ufsc:lai:ppu:cps-lai-03:aas",
+          "assetId": "urn:ufsc:lai:asset:cps-lai-03:sorting",
+          "version": "1",
+          "revision": "2",
+          "documentHash": "cb747fbb30b58cba12e5c4e4c9d0d46fae61d29459c875bb766709b31f9a0f78",
+          "functionalHash": "16b2020e74a6f3d1ef5d68d87dc772968f677815206638cd231e21df29e475a9",
+          "capabilityCount": 7,
+          "serviceCount": 13,
+          "completeness": "COMPLETE_WITH_WARNINGS"
+        },
+        "v3": {
+          "filename": "cpslai3-V3.json",
+          "aasId": "urn:ufsc:lai:ppu:cps-lai-03:aas",
+          "assetId": "urn:ufsc:lai:asset:cps-lai-03:sorting",
+          "version": "1",
+          "revision": "3",
+          "documentHash": "7cb735b4fda3c5bab4f9db6ea53fd2bd9f6677372fab539d532fce1b1315bd28",
+          "functionalHash": "b297a01b42bc94a0e5aef11780f1f95fde32ebfd4e5d79e4ded6e46066034521",
+          "capabilityCount": 6,
+          "serviceCount": 13,
+          "completeness": "COMPLETE_WITH_WARNINGS"
+        }
+      },
+      "comparisons": {
+        "v1Baseline": {
+          "status": "BASELINE",
+          "differences": []
+        },
+        "v1ToV2": {
+          "status": "CHANGED",
+          "differences": [
+            "ADDED"
+          ]
+        },
+        "v2ToV3": {
+          "status": "CHANGED",
+          "differences": [
+            "REMOVED"
+          ]
+        }
+      }
+    }
+  ]
+}

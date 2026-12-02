@@ -176,7 +176,7 @@ test('offline archive and Evolution history produce BASELINE, CHANGED and ADDED'
     const archived = await archive.archive({ bytes: resolved.rawBytes, expectedHash: resolved.integrity.contentHash });
     assert.deepEqual(await archive.getByHash(archived.contentHash), resolved.rawBytes);
     results.push(await evolution.recordCapture({
-      cpsId: 'cpslai1', plugEventId: `avm2-${version}`, plugCycleId: `avm2-cycle-${version}`,
+      cpsId: 'cpslai1', plugEventId: `avm2-${version}`, plugCycleId: `avm2-cycle-${version}`, profileId: `avm2-profile-${version}`,
       snapshot: buildFunctionalSnapshot(resolved.document),
       capturedAt: new Date(`2026-10-14T1${index + 1}:00:00.000Z`),
       provenance: { source: 'AVM-2_OFFLINE', operational: false },
@@ -188,7 +188,7 @@ test('offline archive and Evolution history produce BASELINE, CHANGED and ADDED'
   assert.deepEqual(results[1].comparison.differences.map((item) => item.type), ['CHANGED']);
   assert.deepEqual(results[2].comparison.differences.map((item) => item.type), ['ADDED']);
   assert.equal((await evolution.recordCapture({
-    cpsId: 'cpslai1', plugEventId: 'avm2-v3', plugCycleId: 'avm2-cycle-v3',
+    cpsId: 'cpslai1', plugEventId: 'avm2-v3', plugCycleId: 'avm2-cycle-v3', profileId: 'avm2-profile-v3',
     snapshot: buildFunctionalSnapshot((await source.resolve({ cpsId: 'cpslai1', aasVersion: 'v3' })).document),
     capturedAt: new Date('2026-10-14T19:00:00.000Z'),
     provenance: { source: 'AVM-2_OFFLINE', operational: false },

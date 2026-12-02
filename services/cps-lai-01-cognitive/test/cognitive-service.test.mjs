@@ -316,6 +316,8 @@ test('PARTIAL never creates maintenance or unplug recommendations from null indi
 
 test('service is disabled by default and active runtime only subscribes to read topics and publishes learning', async () => {
   assert.equal(loadConfig({}).enabled, false);
+  assert.equal(loadConfig({}).mqttUrl, 'mqtt://127.0.0.1:1885');
+  assert.equal(loadConfig({ MQTT_URL: 'mqtt://127.0.0.1:1885' }).mqttUrl, 'mqtt://127.0.0.1:1885');
   await assert.rejects(() => startService({ ...loadConfig({}), enabled: false }), /disabled/);
 
   class FakeClient extends EventEmitter {

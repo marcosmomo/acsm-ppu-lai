@@ -1,0 +1,22 @@
+{
+  "name": "MES-LAI-01",
+  "baseUrl": "http://127.0.0.1:3104",
+  "sidecarEndpoint": "${SIDECAR_ENDPOINT_APPROVED}",
+  "organization": "${DATASPACE_ORGANIZATION}",
+  "equipmentSlug": "mes-lai-01",
+  "assetType": "MES",
+  "capabilities": ["ProductionOrderProvider", "FederatedDataConsumer"],
+  "resources": [
+    {
+      "id": "production-orders",
+      "name": "Production Orders",
+      "path": "/api/v1/production-orders"
+    }
+  ],
+  "federation": { "joinByName": "${FEDERATION_NAME}" },
+  "governance": {
+    "accessTokenTtlMinutes": 30,
+    "requiresManualApproval": false,
+    "purposeBinding": false
+  }
+}

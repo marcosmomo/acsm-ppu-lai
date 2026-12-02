@@ -1,4 +1,21 @@
 services:
+  mes-lai-01:
+    build:
+      context: ./services/mes-lai-01
+    image: acsm-mes-lai-01:latest
+    container_name: acsm-mes-lai-01
+    restart: unless-stopped
+    env_file:
+      - ./services/mes-lai-01/.env.local
+    environment:
+      MES_LAI_01_HOST: "0.0.0.0"
+      MES_LAI_01_PORT: "3104"
+      NODE_ENV: production
+    ports:
+      - "3104:3104"
+    networks:
+      - acsm-network
+
   acsm-mosquitto:
     image: eclipse-mosquitto:latest
     container_name: acsm-mosquitto

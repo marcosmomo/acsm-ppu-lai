@@ -11,12 +11,15 @@ async function durableAppend(file, value) {
 }
 
 export class PersistentSpool {
-  constructor(file, deadLetterFile) {
+  constructor(file, deadLetterFile, completedFile = null) {
     this.file = file;
     this.deadLetterFile = deadLetterFile;
+    this.completedFile = completedFile;
     this.pending = new Map();
     this.rejected = new Set();
+    this.completed = new Map();
     this.loaded = false;
+    this.completedLoaded = false;
     this.serial = Promise.resolve();
   }
 
@@ -39,6 +42,54 @@ export class PersistentSpool {
       if (this.pending.has(entry.dedupeKey)) return { duplicate: true };
       await durableAppend(this.file, entry);
       this.pending.set(entry.dedupeKey, entry);
+      return { duplicate: false };
+    });
+    this.serial = operation.catch(() => {});
+    return operation;
+  }
+
+  async loadCompleted() {
+    if (this.completedLoaded || !this.completedFile) return [...this.completed.values()];
+    try {
+      const content = await fs.readFile(this.completedFile, 'utf8');
+      for (const line of content.split(/\r?\n/).filter(Boolean)) {
+        const entry = JSON.parse(line);
+        if (entry?.dedupeKey) this.completed.set(entry.dedupeKey, entry);
+      }
+    } catch (error) { if (error.code !== 'ENOENT') throw error; }
+    this.completedLoaded = true;
+    return [...this.completed.values()];
+  }
+
+  async findCompleted(dedupeKey) {
+    await this.loadCompleted();
+    return this.completed.get(dedupeKey) || null;
+  }
+
+  async latestCompleted(cpsId) {
+    const entries = await this.loadCompleted();
+    return entries
+      .filter((entry) => entry.cpsId === cpsId)
+      .sort((left, right) => Date.parse(right.sourceTimestamp) - Date.parse(left.sourceTimestamp))[0] || null;
+  }
+
+  complete(entry) {
+    if (!this.completedFile) throw new Error('Completed-delivery persistence is not configured.');
+    const operation = this.serial.then(async () => {
+      await this.loadCompleted();
+      if (this.completed.has(entry.dedupeKey)) return { duplicate: true };
+      const completed = {
+        dedupeKey: entry.dedupeKey,
+        payloadDigest: entry.payloadDigest,
+        topic: entry.topic,
+        cpsId: entry.cpsId,
+        sourceTimestamp: entry.sourceTimestamp,
+        messageId: entry.messageId || null,
+        provenance: entry.provenance || null,
+        completedAt: new Date().toISOString(),
+      };
+      await durableAppend(this.completedFile, completed);
+      this.completed.set(completed.dedupeKey, completed);
       return { duplicate: false };
     });
     this.serial = operation.catch(() => {});

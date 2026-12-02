@@ -1,0 +1,3 @@
+timeStamp,elapsed,label,responseCode,responseMessage,threadName,dataType,success,failureMessage,bytes,sentBytes,grpThreads,allThreads,URL,Latency,IdleTime,Connect,"scenarioId","executionId","federationId","assetId","resourceId","contractRef"
+1795053995144,1175,ACSM_GET_PLUG_STATE,200,OK,A. ACSM API - PPU (read-only probes) 1-1,text,true,,12345333,124,1,1,http://127.0.0.1:3000/api/acsm/plug,1070,0,169,D4.43A,d6d2ddbb-674b-4e7a-bf24-412d32c3344d,rAWNVpN1emuyWIL71B95,Hajb3AHI8nlA1t8igEIn,operational,null
+1795053996332,38,ACSM_GET_PLAY_STATE,200,OK,A. ACSM API - PPU (read-only probes) 1-1,text,true,,1085,124,1,1,http://127.0.0.1:3000/api/acsm/play,37,0,4,D4.43A,d6d2ddbb-674b-4e7a-bf24-412d32c3344d,rAWNVpN1emuyWIL71B95,Hajb3AHI8nlA1t8igEIn,operational,null

@@ -23,6 +23,14 @@ Faça a verificação com o adaptador físico e outros simuladores conhecidos de
 
 O serviço cognitivo assina `cpslai1/oee`, `cpslai1/status` e `cpslai1/data` e publica em `acsm/cpslai1/learning` um envelope com Learning, Reasoning, Prediction e Recommendation. A persistência assina os quatro tópicos operacionais. Não há rota especial para o emulador.
 
+## Periodicidade de publicação
+
+O relógio interno permanece em 250 ms. Geração de sinais, detecção de bordas, contadores, ciclos e acumulação temporal do OEE continuam sendo executados em cada tick com base no tempo decorrido real.
+
+O nó `Publish snapshot gate — 2000 ms + critical transitions`, posicionado depois da construção do snapshot e antes do adapter de contratos, libera um conjunto `data/status/oee` a cada 2000 ms. O adapter continua derivando `health` do mesmo `status`, de modo que os quatro tópicos mantêm timestamps e contratos coerentes.
+
+Mudanças de cenário, lifecycle, Operation Mode, Operational State, frescor de comunicação e transições de alarme rompem o intervalo e são publicadas imediatamente. Os injects manuais não possuem `repeat` e não foram convertidos em relógios periódicos.
+
 Os oito cenários continuam disponíveis: `normal`, `degradation`, `stop`, `alarm`, `incomplete`, `maintenance`, `return` e `communicationLoss`.
 
 ## Ativação controlada

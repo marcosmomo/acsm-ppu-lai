@@ -133,7 +133,7 @@ test('temporary AAS Archive and EvolutionStore preserve hashes, history and retr
       const archived = await archive.archive({ bytes, expectedHash: digest(bytes) });
       assert.deepEqual(await archive.getByHash(archived.contentHash), bytes);
       const input = {
-        cpsId: 'cpslai1', plugEventId: `avm1b-v${version}`, plugCycleId: `avm1b-cycle-v${version}`,
+        cpsId: 'cpslai1', plugEventId: `avm1b-v${version}`, plugCycleId: `avm1b-cycle-v${version}`, profileId: `avm1b-profile-v${version}`,
         snapshot: buildFunctionalSnapshot(aas), capturedAt: new Date(`2026-10-14T1${version}:00:00.000Z`),
         provenance: { source: 'AVM-1B_OFFLINE_FIXTURE', operational: false, physicalValidationInferred: false },
         aasReference: {

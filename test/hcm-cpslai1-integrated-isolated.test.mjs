@@ -255,7 +255,7 @@ test('isolated synthetic CPS-LAI-01 chain persists, recovers and renders a compl
     assert.match(contextSource, /acsm\/\+\/learning/);
     assert.match(contextSource, /topic\.endsWith\('\/learning'\)/);
     assert.match(contextSource, /normalizeLocalIntelligencePayload\(parsed, topic\)/);
-    assert.match(contextSource, /buildCpsLai1CognitiveProvenance\(normalized\)/);
+    assert.match(contextSource, /buildCognitiveHcmPayload\(\{/);
     assert.match(contextSource, /HCM_API_BASE}\/episode\/open/);
     assert.match(contextSource, /HCM_API_BASE}\/knowledge/);
     assert.equal(logs.some(({ level }) => level === 'error'), false);

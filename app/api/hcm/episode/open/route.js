@@ -1,11 +1,11 @@
-import { openEpisode } from '../../../../../services/memory/cognitiveEpisodicMemoryService.js';
+import { getHcmFacade } from '../../../../../lib/acsm/hcmFacade.mjs';
 import { jsonError, jsonOk, readJsonBody } from '../../_response.js';
 
 export async function POST(request) {
   try {
     const body = await readJsonBody(request);
     console.log('[HCM OPEN] request payload', body);
-    const result = openEpisode(body);
+    const result = await getHcmFacade().openEpisode(body);
     console.log('[HCM OPEN] response', {
       status: result.reused ? 200 : 201,
       reused: result.reused,

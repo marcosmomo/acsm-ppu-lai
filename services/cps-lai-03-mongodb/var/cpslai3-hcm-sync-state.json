@@ -1,0 +1,72 @@
+{
+  "version": 1,
+  "initializedAt": "2026-10-25T19:53:38.299Z",
+  "episodes": {
+    "hcm_episode_1792194095726_ndsb6v4t": {
+      "revision": 0,
+      "hash": "bf89ee92baea75d04166ad40065410aa74bad83ba29803b5058a44644acb6b43"
+    },
+    "hcm_episode_1792455267080_04gzfkgw": {
+      "revision": 0,
+      "hash": "0a76d28a066dad1f29b6f67ea4c4708db76ed138f3aaffbbe82fc34cb537f4a9"
+    },
+    "hcm_episode_1792494998161_ioq5p3rp": {
+      "revision": 0,
+      "hash": "67e304c2d636f3ae1d79791acdd4dc414d900d8b02956408ae29c6c9280cf272"
+    },
+    "hcm_episode_1792586618664_57t5afyu": {
+      "revision": 0,
+      "hash": "c8b59860eea53424741c046e5aaf6518340bd17b96a65afc448070056faddb7a"
+    },
+    "hcm_episode_1792592025393_z89162gj": {
+      "revision": 0,
+      "hash": "93e792d2ad4a48172bce522b9ed1acee4f49eee0fa6c7748e62a4c63c7cfd5fc"
+    },
+    "hcm_episode_1792607867901_6126zb9a": {
+      "revision": 0,
+      "hash": "02506a4e37671adea1f5324848e52658e8816c470c7bbb65fe66365347dd24a1"
+    },
+    "hcm_episode_1792623038310_8ib4y1na": {
+      "revision": 0,
+      "hash": "0b49cf30c9e78d4bae957aea666256639a790752ef4628f1251871f06b9487ce"
+    },
+    "hcm_episode_1792687623495_0dh6mohx": {
+      "revision": 0,
+      "hash": "4decf685d8d4b15bdaec87973fb7f795c6d21a3e4a9fb0647576677f6c6faa4a"
+    },
+    "hcm_episode_1792957683257_1xu249ce": {
+      "revision": 0,
+      "hash": "73f92c029be479f7a6e8a47b84f5201e9befa038434cedb8d20771ce160a57a5"
+    }
+  },
+  "knowledge": {
+    "knowledge_8991c02c-689b-4f38-8037-36e9bc4a3de2": {
+      "revision": 0,
+      "hash": "42a616836823ac5c2f7b0e96fe9fee22f186ac58c5c1d68fa78f29a42c2120f2"
+    },
+    "knowledge_a19a9278-3158-48ef-8c0c-fe113c7fffe7": {
+      "revision": 0,
+      "hash": "0ff8182f691d51c40609fd844d17dbf51dbf95eb8f4101040a81a921fceb8763"
+    },
+    "knowledge_924470e5-3ca5-4dda-931d-d8c2e8fa2801": {
+      "revision": 0,
+      "hash": "1794df85e2e77f8d51979b7499737212134fdd112b42587544902100dcb4a219"
+    },
+    "knowledge_46fbb141-2a92-4999-8e3b-8b86d33eb292": {
+      "revision": 0,
+      "hash": "e7a6ac2219e6549526921437be2138b610991ac1f60be2d360d73ff5c95890ff"
+    },
+    "knowledge_38175034-0c2e-4626-b29c-e464e2b74dca": {
+      "revision": 0,
+      "hash": "5104dde70edd9c1448a84668960f14f43e6a0a689e890fe4952bf36ed8144672"
+    },
+    "knowledge_964f907e-1953-437d-a9df-3e811f217565": {
+      "revision": 0,
+      "hash": "bdda500649439341d7536d6d8fcbce5a6170af5eb2356fdd4cc040a0c979e044"
+    },
+    "knowledge_925e8464-d0cc-4bf7-aec6-9e9b3ed7b44b": {
+      "revision": 0,
+      "hash": "c3fc8e42f05893fd739c2419ef5f6c921a46deedcda320f520f86b96f1ff7604"
+    }
+  }
+}

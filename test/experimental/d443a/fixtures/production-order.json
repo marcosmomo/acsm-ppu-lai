@@ -1,0 +1,12 @@
+{
+  "id": "D443A-PO-SYNTHETIC-001",
+  "source": "EXPERIMENTAL_FIXTURE_NOT_MES_WRITE",
+  "product": "LAI-D443A-DEMO",
+  "quantity": 1,
+  "status": "planned",
+  "capabilityNeeds": [
+    { "cpsId": "cpslai1", "resourceId": "operational", "functionality": "assembly" },
+    { "cpsId": "cpslai2", "resourceId": "operational", "functionality": "inspection" },
+    { "cpsId": "cpslai3", "resourceId": "operational", "functionality": "handling" }
+  ]
+}

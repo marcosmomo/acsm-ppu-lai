@@ -1,4 +1,4 @@
-import { retrieveLevel1Experiences } from '../../../../services/memory/cognitiveEpisodicMemoryService.js';
+import { getHcmFacade } from '../../../../lib/acsm/hcmFacade.mjs';
 import { jsonError, jsonOk } from '../_response.js';
 
 const hasCurrentContext = (context) =>
@@ -44,7 +44,7 @@ export async function GET(request) {
       trend: searchParams.get('trend') || undefined,
       learningPattern: searchParams.get('learningPattern') || undefined,
     };
-    const experiences = retrieveLevel1Experiences({
+    const experiences = await getHcmFacade().retrieveLevel1Experiences({
       currentContext,
       currentEpisodeId: searchParams.get('currentEpisodeId'),
       before,

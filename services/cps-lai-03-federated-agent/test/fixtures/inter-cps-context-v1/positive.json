@@ -1,0 +1,55 @@
+{
+  "contractVersion": "1.0.0",
+  "sourceCps": "cpslai2",
+  "targetCps": "cpslai3",
+  "sourceStation": "Joining Station",
+  "targetStation": "Sorting Station",
+  "workpieceId": "SYNTHETIC-WORKPIECE-0001",
+  "operationId": "SYNTHETIC-JOIN-OP-0001",
+  "relatedOperation": {
+    "targetOperationId": "SYNTHETIC-SORT-CLASSIFY-0001",
+    "relationshipType": "upstream_context_for",
+    "relevancePurpose": "sorting_classification_context"
+  },
+  "observations": {
+    "source": {
+      "workpieceId": "SYNTHETIC-WORKPIECE-0001",
+      "operationId": "SYNTHETIC-JOIN-OP-0001",
+      "evidenceReference": "synthetic://d4.39f/joining-observation-0001"
+    },
+    "target": {
+      "workpieceId": "SYNTHETIC-WORKPIECE-0001",
+      "operationId": "SYNTHETIC-SORT-CLASSIFY-0001",
+      "evidenceReference": "synthetic://d4.39f/sorting-observation-0001"
+    }
+  },
+  "timestamps": {
+    "originAt": "2026-11-07T12:00:00.000Z",
+    "sourceObservedAt": "2026-11-07T12:00:05.000Z",
+    "targetObservedAt": "2026-11-07T12:02:05.000Z"
+  },
+  "knowledgeType": "COGNITIVE_OEE_SUMMARY",
+  "knowledge": {
+    "learningReady": true,
+    "metrics": { "availability": 0.91, "performance": 0.87, "quality": 0.98, "oee": 0.78 },
+    "reasoningState": "available",
+    "predictionState": "generated",
+    "recommendationState": "generated"
+  },
+  "semanticReference": null,
+  "provenance": {
+    "producerCps": "cpslai2",
+    "producerOrigin": "cpslai2-local-cognitive-service",
+    "sourceRecordId": "SYNTHETIC-D4.39F-RECORD-0001",
+    "sourceClassification": "SYNTHETIC",
+    "synthetic": true,
+    "contractRef": null,
+    "providerAssetId": null
+  },
+  "evidenceReferences": [
+    { "role": "source", "reference": "synthetic://d4.39f/joining-observation-0001", "classification": "SYNTHETIC" },
+    { "role": "target", "reference": "synthetic://d4.39f/sorting-observation-0001", "classification": "SYNTHETIC" }
+  ],
+  "dataClassification": "SYNTHETIC",
+  "physicalValidationStatus": "PENDING_LAI_CONFIRMATION"
+}

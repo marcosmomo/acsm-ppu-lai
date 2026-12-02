@@ -82,6 +82,42 @@ test('associates Level 1 knowledge to an open episode and is idempotent', () =>
     assert.equal(repeated.episode.knowledgeItems.length, 1);
   }));
 
+test('associates learning and reasoning knowledge without rewriting their source', () =>
+  withStore(() => {
+    for (const source of ['learning', 'reasoning']) {
+      const episode = open('cpslai1', `${source}_knowledge`);
+      const item = knowledge('cpslai1', source);
+      const associated = associateKnowledgeItem(item.knowledgeId, { episodeId: episode.episodeId });
+      assert.equal(associated.knowledgeItem.source, source);
+      assert.equal(associated.knowledgeItem.episodeId, episode.episodeId);
+      assert.ok(associated.knowledgeItem.associatedAt);
+    }
+  }));
+
+test('deduplicates repeated cognitive knowledge and preserves its original payload', () =>
+  withStore(() => {
+    const originalKnowledge = {
+      schemaVersion: '1.1',
+      timestamp: '2026-10-26T12:00:00.000Z',
+      modelVersion: 'cpslai1-cognitive-v1',
+      outputTopic: 'acsm/cpslai1/learning',
+      learning: { state: 'monitoring' },
+      reasoning: { state: 'available' },
+      prediction: { state: 'generated', expected: { oee: 0.72 } },
+      recommendation: { state: 'generated' },
+      evidenceWindow: { from: '2026-10-26T11:55:00.000Z', to: '2026-10-26T12:00:00.000Z' },
+      sourceMetadata: { source: 'cpslai1-local-cognitive-service' },
+      functionalImpact: { operationalAuthority: 'advisory_only' },
+      provenance: { classification: 'INFERRED', evidenceReferences: ['oee-window-1'] },
+    };
+    const first = registerKnowledgeItem({ cpsId: 'cpslai1', source: 'reasoning', originalKnowledge });
+    const repeated = registerKnowledgeItem({ cpsId: 'cpslai1', source: 'reasoning', originalKnowledge });
+    assert.equal(repeated.reused, true);
+    assert.equal(repeated.knowledgeItem.knowledgeId, first.knowledgeItem.knowledgeId);
+    assert.equal(repeated.knowledgeItem.seenCount, 2);
+    assert.deepEqual(repeated.knowledgeItem.originalKnowledge, originalKnowledge);
+  }));
+
 test('rejects missing episode, divergent CPS, closed episode and reassociation', () =>
   withStore(() => {
     const item = knowledge();

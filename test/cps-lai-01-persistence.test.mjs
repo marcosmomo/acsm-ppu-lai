@@ -16,11 +16,14 @@ test('accepts the four anonymized CPS-LAI-01 topic fixtures', async () => {
   for (let i = 0; i < TOPICS.length; i += 1) assert.equal(validateMessage(TOPICS[i], await fixture(names[i])).ok, true);
 });
 
-test('runtime defaults to MQTT disabled and refuses the central or another CPS database', () => {
+test('runtime defaults to MQTT disabled and refuses databases other than CPS-LAI-01', () => {
   const config = loadConfig({});
   assert.equal(config.enableMqtt, false);
-  assert.throws(() => validateRuntimeConfig({ ...config, mqttUrl: 'mqtt://localhost', mysqlUrl: 'mysql://localhost/acsm_main_telemetry' }), /must target acsm_cpslai1/);
-  assert.equal(validateRuntimeConfig({ ...config, mqttUrl: 'mqtt://localhost', mysqlUrl: 'mysql://localhost/acsm_cpslai1' }).cpsId, 'cpslai1');
+  assert.equal(config.mongoUri, 'mongodb://127.0.0.1:27017');
+  assert.equal(config.mongoDatabase, 'cpslai1_db');
+  assert.throws(() => validateRuntimeConfig({ ...config, mongoDatabase: 'acsm_ppu_lai_db' }), /only write to cpslai1_db/);
+  assert.throws(() => validateRuntimeConfig({ ...config, mongoDatabase: 'cpslai2_db' }), /only write to cpslai1_db/);
+  assert.equal(validateRuntimeConfig(config).cpsId, 'cpslai1');
 });
 
 test('rejects unsupported topic, malformed JSON, wrong CPS and invalid topic contract', async () => {
