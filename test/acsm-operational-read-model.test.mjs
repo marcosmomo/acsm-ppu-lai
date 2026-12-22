@@ -35,7 +35,11 @@ test('reuses existing MQTT contracts and produces inputs equivalent to the analy
     cpsId: 'cpslai1', timestamp: 105, lifecyclePhase: 'play', source: 'ACSM',
   });
   await readModel.ingestStatus('cpslai1/status', {
-    cpsId: 'cpslai1', timestamp: 110, operationalState: 'running', lifecyclePhase: 'play',
+    cpsId: 'cpslai1', timestamp: 110, operationMode: 'automatic', operationalState: 'running',
+    operationalStateEvidence: {
+      evidenceSource: 'PHYSICALLY_VALIDATED_SENSORS',
+      reason: 'RECENT_PHYSICAL_ACTIVITY_ON_VALIDATED_SENSOR',
+    },
   });
   await readModel.ingestOee('cpslai1/oee', {
     cpsId: 'cpslai1', timestamp: 120, oee: 0.8, availability: 0.9, performance: 0.8, quality: 0.95,
@@ -78,12 +82,14 @@ test('a delayed status cannot overwrite a confirmed PPU transition', async () =>
     cpsId: 'cpslai1', timestamp: 150, operationalState: 'running', lifecyclePhase: 'play',
   });
   assert.equal(delayed.reason, 'stale_status');
-  assert.equal(readModel.inputs().registry.cpslai1.operationalState, 'maintenance');
+  assert.equal(readModel.inputs().registry.cpslai1.ppuOperationalState, 'maintenance');
+  assert.equal(readModel.inputs().registry.cpslai1.operationalState, 'unknown');
   const current = await readModel.ingestStatus('cpslai1/status', {
     cpsId: 'cpslai1', timestamp: 250, operationalState: 'running', lifecyclePhase: 'play',
   });
   assert.equal(current.accepted, true);
-  assert.equal(readModel.inputs().registry.cpslai1.operationalState, 'running');
+  assert.equal(readModel.inputs().registry.cpslai1.operationalState, 'unknown');
+  assert.equal(readModel.inputs().registry.cpslai1.ppuOperationalState, 'maintenance');
   assert.equal(readModel.inputs().playStates.cpslai1, 'maintenance');
   assert.equal(readModel.inputs().lifecycleEligibility.cpslai1.reason, 'confirmed_phase_not_play');
 });
@@ -95,7 +101,7 @@ test('clean startup never infers Play from running or lifecycleState and reports
   await readModel.ingestStatus('cpslai2/status', {
     cpsId: 'cpslai2', timestamp: 20, operationalState: 'running', lifecycleState: 'plugged',
   });
-  assert.equal(readModel.inputs().registry.cpslai2.operationalState, 'running');
+  assert.equal(readModel.inputs().registry.cpslai2.operationalState, 'unknown');
   assert.equal(readModel.inputs().registry.cpslai2.lifecycleState, 'plugged');
   assert.equal(readModel.inputs().playStates.cpslai2, null);
   assert.deepEqual(readModel.inputs().lifecycleEligibility.cpslai2, {
@@ -133,7 +139,8 @@ test('only completed PPU operations confirm a phase; running and acknowledgement
     cpsId: 'cpslai3', eventId: 'done-play', timestamp: 20, operation: 'PLAY', result: 'COMPLETED',
     newState: 'running',
   });
-  assert.equal(readModel.inputs().registry.cpslai3.operationalState, 'running');
+  assert.equal(readModel.inputs().registry.cpslai3.operationalState, undefined);
+  assert.equal(readModel.inputs().registry.cpslai3.ppuOperationalState, 'running');
   assert.equal(readModel.inputs().playStates.cpslai3, 'play');
   assert.equal(readModel.inputs().lifecycleEligibility.cpslai3.eligible, true);
   await readModel.applyPpuTransition({

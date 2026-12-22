@@ -14,7 +14,7 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const contextSource = fs.readFileSync(path.join(root, 'context', 'CPSContext.js'), 'utf8');
 const playSource = fs.readFileSync(path.join(root, 'components', 'PlayFase.js'), 'utf8');
 
-test('existing MQTT subscription infrastructure adds isolated synthetic topics for CPS-LAI-02 and CPS-LAI-03', () => {
+test('synthetic topics remain isolated while physical contracts feed Play indicators', () => {
   assert.match(contextSource, /usesSyntheticIndicators\s*=\s*\['cpslai2', 'cpslai3'\]\.includes\(normalizedCpsId\)/);
   assert.match(contextSource, /joinTopic\(baseNo, 'synthetic-oee'\)/);
   assert.match(contextSource, /joinTopic\(baseNo, 'synthetic-health'\)/);
@@ -23,14 +23,14 @@ test('existing MQTT subscription infrastructure adds isolated synthetic topics f
   assert.match(contextSource, /'cpslai2\/synthetic-oee': 'oee'/);
   assert.match(contextSource, /'cpslai2\/synthetic-health': 'health'/);
   assert.match(contextSource, /CPS_SYNTHETIC_MAX_AGE_MS\);/);
-  assert.match(playSource, /formatSyntheticPercent\(oeeValue\)/);
-  assert.match(playSource, /formatSyntheticPercent\(healthScore\)/);
-  assert.match(playSource, /syntheticOeePayload\?\.evidenceStatus/);
-  assert.match(playSource, /syntheticHealthPayload\?\.evidenceStatus/);
-  assert.match(playSource, /Último OEE — cálculo pausado/);
   assert.match(playSource, /usesSyntheticIndicators\s*=\s*isCpsLai2\s*\|\|\s*isCpsLai3/);
-  assert.match(playSource, /healthUsesSynthetic\s*=\s*usesSyntheticIndicators\s*&&\s*syntheticHealthFresh/);
-  assert.match(playSource, /const healthScore = healthUsesSynthetic/);
+  assert.match(contextSource, /physical\/\$\{kind\}/);
+  assert.match(contextSource, /physicalMonitoring/);
+  assert.match(playSource, /physicalOee\?\.oee\?\.current \?\? null/);
+  assert.match(playSource, /physicalHealth\?\.score \?\? physicalHealth\?\.current/);
+  assert.match(playSource, /hasQualifiedCpsLai1Health/);
+  assert.match(playSource, /const oeeValue = usesSyntheticIndicators\s*\? physicalOee\?\.oee\?\.current \?\? null/);
+  assert.doesNotMatch(playSource, /formatSyntheticPercent\(oeeValue\)/);
   assert.match(contextSource, /setTimeout\([\s\S]*CPS_SYNTHETIC_MAX_AGE_MS\)/);
 });
 

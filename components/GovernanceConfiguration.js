@@ -14,6 +14,7 @@ export default function GovernanceConfiguration({
   onApprove,
   onReject,
   onSave,
+  onCreateRevision,
   onRefresh,
   onReview,
   onClose,
@@ -23,7 +24,10 @@ export default function GovernanceConfiguration({
   diagnosticEnabled = false,
   diagnosticStatus = '',
 }) {
-  const profile = cps?.governanceProfile || null;
+  const effectiveProfile = cps?.governanceProfile || null;
+  const pendingRevision = effectiveProfile?.pendingRevision || null;
+  const profile = pendingRevision || effectiveProfile;
+  const isPolicyRevision = profile?.revisionType === 'POLICY_REVISION';
   const actions = useMemo(
     () =>
       Array.isArray(profile?.policies?.governableActions)
@@ -38,6 +42,7 @@ export default function GovernanceConfiguration({
     profile,
   });
   const [editableActions, setEditableActions] = useState([]);
+  const [editableRecommendation, setEditableRecommendation] = useState('ALLOW');
   const [localError, setLocalError] = useState('');
   const [successMessage, setSuccessMessage] = useState('');
 
@@ -49,9 +54,11 @@ export default function GovernanceConfiguration({
         humanApprovalLimit: String(policy.humanApprovalLimit ?? ''),
       }))
     );
+    setEditableRecommendation(['ALLOW', 'DENY'].includes(profile?.policies?.recommendation)
+      ? profile.policies.recommendation : 'ALLOW');
     setLocalError('');
     setSuccessMessage('');
-  }, [actions, profile?.profileId, profile?.profileVersion, profile?.updatedAt, profile?.status]);
+  }, [actions, profile?.profileId, profile?.profileVersion, profile?.updatedAt, profile?.status, profile?.policies?.recommendation]);
 
   useEffect(() => {
     if (!diagnosticEnabled || !isOpen || typeof document === 'undefined') return;
@@ -75,7 +82,7 @@ export default function GovernanceConfiguration({
   const conceptualPolicies = useMemo(
     () =>
       Object.entries(profile?.policies || {}).filter(
-        ([key]) => key !== 'governableActions'
+      ([key]) => !['governableActions', 'recommendation'].includes(key)
       ),
     [profile?.policies]
   );
@@ -124,6 +131,7 @@ export default function GovernanceConfiguration({
           autonomousLimit: Number(policy.autonomousLimit),
           humanApprovalLimit: Number(policy.humanApprovalLimit),
         })),
+        recommendation: editableRecommendation,
       }, profile);
       if (!savedProfile) throw new Error('Unable to save Governance Profile changes.');
       setLocalError('');
@@ -209,6 +217,11 @@ export default function GovernanceConfiguration({
 
       {isOpen ? (
         <>
+          {pendingRevision ? (
+            <div className="plug-feedback plug-feedback-success" role="status">
+              Policy revision v{txt(pendingRevision.profileVersion)} is pending human approval. The approved profile v{txt(effectiveProfile?.profileVersion)} remains effective until approval. Effective Recommendation policy: {txt(effectiveProfile?.policies?.recommendation, 'Not configured')}.
+            </div>
+          ) : null}
           {isLoading ? <div className="plug-empty-log">Loading Governance Profile...</div> : null}
           {errorMessage ? (
             <div className="plug-feedback plug-feedback-error" role="alert">
@@ -242,6 +255,27 @@ export default function GovernanceConfiguration({
           ) : null}
 
           <div className="governance-policy-list">
+            <div className="governance-policy-row governance-policy-editor-row">
+              <strong>Informational Recommendations</strong>
+              {isPendingApproval ? (
+                <div className="governance-policy-editor">
+                  <label>
+                    <span>Recommendation Policy</span>
+                    <select
+                      value={editableRecommendation}
+                      onChange={(event) => setEditableRecommendation(event.target.value)}
+                      disabled={isLoading}
+                    >
+                      <option value="ALLOW">ALLOW — informational recommendations only</option>
+                      <option value="DENY">DENY — block informational recommendations</option>
+                    </select>
+                  </label>
+                  <span>This policy does not authorize operational actions or physical execution.</span>
+                </div>
+              ) : (
+                <span>{txt(profile?.policies?.recommendation, 'Not configured')} — informational only; operational authorization remains separate.</span>
+              )}
+            </div>
             {actions.length ? (
               actions.map((policy) => {
                 const draft = editableActions.find((item) => item.action === policy.action) || {};
@@ -259,7 +293,7 @@ export default function GovernanceConfiguration({
                           onChange={(event) =>
                             handleLimitChange(policy.action, 'autonomousLimit', event.target.value)
                           }
-                          disabled={!isPendingApproval || isLoading}
+                          disabled={!isPendingApproval || isLoading || isPolicyRevision}
                         />
                         <em>%</em>
                       </label>
@@ -273,7 +307,7 @@ export default function GovernanceConfiguration({
                           onChange={(event) =>
                             handleLimitChange(policy.action, 'humanApprovalLimit', event.target.value)
                           }
-                          disabled={!isPendingApproval || isLoading}
+                          disabled={!isPendingApproval || isLoading || isPolicyRevision}
                         />
                         <em>%</em>
                       </label>
@@ -300,6 +334,25 @@ export default function GovernanceConfiguration({
 
       {isOpen ? (
         <div className="governance-config-actions">
+          {isApproved && !pendingRevision && effectiveProfile?.plugCycleStatus === 'ACTIVE' ? (
+            <button
+              type="button"
+              className="restart-btn"
+              onClick={async () => {
+                try {
+                  setLocalError('');
+                  const revision = await onCreateRevision?.(cps?.id, effectiveProfile);
+                  if (!revision) throw new Error('Unable to create policy revision.');
+                  setSuccessMessage(`Policy revision v${revision.profileVersion} created for human review. The approved profile remains effective.`);
+                } catch (error) {
+                  setLocalError(error?.message || 'Unable to create policy revision.');
+                }
+              }}
+              disabled={isLoading || !onCreateRevision}
+            >
+              Create Policy Revision
+            </button>
+          ) : null}
           {isPendingApproval ? (
             <>
               <button

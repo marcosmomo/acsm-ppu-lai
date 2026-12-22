@@ -58,7 +58,8 @@ test('rejects out-of-order data and protects a confirmed PPU transition', async 
   } });
   const delayed = await service.accept({ topic: 'cpslai2/status', payload: { cpsId: 'cpslai2', timestamp: 150, lifecyclePhase: 'play', operationalState: 'running' } });
   assert.equal(delayed.reason, 'stale_status');
-  assert.equal(readModel.inputs().registry.cpslai2.operationalState, 'maintenance');
+  assert.equal(readModel.inputs().registry.cpslai2.operationalState, 'unknown');
+  assert.equal(readModel.inputs().registry.cpslai2.ppuOperationalState, 'maintenance');
 });
 
 test('restores read model and last result before MQTT connection and subscribes QoS 1', async () => {

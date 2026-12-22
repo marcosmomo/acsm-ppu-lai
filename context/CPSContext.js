@@ -57,9 +57,13 @@ import { publishUnplugNotificationIfAvailable } from '../lib/acsm/unplugNotifica
 import {
   buildCpsLai2TechnicalHealth,
   buildCpsLai3TechnicalHealth,
-  buildCpsOperationalHealth,
-  publishCpsOperationalHealth,
 } from '../lib/acsm/cpsOperationalHealth.mjs';
+import { validateCpsLai1PhysicalHealth } from '../lib/acsm/cpsLai1PhysicalHealth.mjs';
+import {
+  getPhysicalContractState,
+  isPhysicalIndicatorContractTopic,
+  mergePhysicalIndicatorContract,
+} from '../lib/acsm/physicalIndicatorContracts.mjs';
 import {
   CPSLAI1_LIFECYCLE_TOPIC,
   buildCpsLai1LifecyclePayload,
@@ -2009,6 +2013,10 @@ const buildSubscriptionTopicsForCps = (cps) => {
 
   const oeeNo = joinTopic(baseNo, OEE_TOPIC_SUFFIX);
   const oeeWith = joinTopic(baseWith, OEE_TOPIC_SUFFIX);
+  const physicalTopics = ['data', 'status', 'oee', 'health'].flatMap((kind) => [
+    joinTopic(baseNo, `physical/${kind}`),
+    joinTopic(baseWith, `physical/${kind}`),
+  ]);
   const experimentalMetricsNo = joinTopic(baseNo, 'experimental-metrics');
   const experimentalMetricsWith = joinTopic(baseWith, 'experimental-metrics');
   const normalizedCpsId = normalizeCpsId(cps?.id ?? cps?.cpsId);
@@ -2048,6 +2056,7 @@ const buildSubscriptionTopicsForCps = (cps) => {
     healthWith,
     oeeNo,
     oeeWith,
+    ...physicalTopics,
     ...(isCpsLai3 ? [experimentalMetricsNo, experimentalMetricsWith] : []),
     ...(usesSyntheticIndicators ? [syntheticOeeNo, syntheticHealthNo] : []),
     alarmNo,
@@ -3078,7 +3087,7 @@ export const CPSProvider = ({ children, acsmId, config, initialCognitiveHcmInges
   const cpsLai1CanonicalLifecycleRef = useRef(null);
   const publishCpsLai1LifecyclePhase = useCallback(
     (cps, lifecyclePhase) => {
-      if (!isPhysicalCps(cps)) return false;
+      if (normalizeCpsId(cps?.id || cps?.cpsId) !== 'cpslai1') return false;
 
       const payload = buildCpsLai1LifecyclePayload(lifecyclePhase);
       if (!payload) return false;
@@ -3137,6 +3146,7 @@ export const CPSProvider = ({ children, acsmId, config, initialCognitiveHcmInges
   const [telemetryCommunication, setTelemetryCommunication] = useState({});
   const telemetryCommunicationTimersRef = useRef({});
   const telemetryCommunicationReceivedAtRef = useRef({});
+  const physicalMonitoringRef = useRef({});
   const syntheticIndicatorTimersRef = useRef({});
   useEffect(() => () => {
     Object.values(syntheticIndicatorTimersRef.current).forEach(clearTimeout);
@@ -3667,7 +3677,7 @@ export const CPSProvider = ({ children, acsmId, config, initialCognitiveHcmInges
   const ensureGovernanceProfileForCps = useCallback(
     async (cps) => {
       if (!cps?.id) return null;
-      applyGovernanceProfileToState(cps.id, null);
+      // Preserve the current profile until the backend responds.
 
       try {
         const response = await fetch(
@@ -3715,26 +3725,29 @@ export const CPSProvider = ({ children, acsmId, config, initialCognitiveHcmInges
         }
         const data = await response.json().catch(() => null);
         if (response.ok) {
-          const activeProfile = data?.activeProfile || data?.profile || null;
+          const resolvedProfile = data?.activeProfile || data?.profile || null;
           const expectedIdentityComplete = Boolean(
             expectedProfile?.profileId && expectedProfile?.plugCycleId && expectedProfile?.plugEventId
           );
           const identityMatches = !expectedProfile || (
-            expectedIdentityComplete && activeProfile?.profileId === expectedProfile.profileId &&
-            activeProfile?.plugCycleId === expectedProfile.plugCycleId &&
-            activeProfile?.plugEventId === expectedProfile.plugEventId &&
-            activeProfile?.plugCycleStatus === 'ACTIVE'
+            expectedIdentityComplete && resolvedProfile?.profileId === expectedProfile.profileId &&
+            resolvedProfile?.plugCycleId === expectedProfile.plugCycleId &&
+            resolvedProfile?.plugEventId === expectedProfile.plugEventId &&
+            resolvedProfile?.plugCycleStatus === 'ACTIVE'
           );
           if (!identityMatches) {
             throw new Error('Governance Profile identity does not match the active Plug cycle.');
           }
-          if (process.env.NODE_ENV === 'development' && !activeProfile) {
+          if (process.env.NODE_ENV === 'development' && !resolvedProfile) {
             console.error('[Governance] API error', {
               cpsId: normalizedCpsId,
               status: response.status,
               message: 'Governance API returned no active profile.',
             });
           }
+          const activeProfile = resolvedProfile && data?.pendingRevision
+            ? { ...resolvedProfile, pendingRevision: data.pendingRevision }
+            : resolvedProfile;
           applyGovernanceProfileToState(normalizedCpsId, activeProfile);
           return activeProfile;
         }
@@ -3759,6 +3772,34 @@ export const CPSProvider = ({ children, acsmId, config, initialCognitiveHcmInges
       }
 
       return null;
+    },
+    [applyGovernanceProfileToState]
+  );
+
+  const createGovernanceProfileRevision = useCallback(
+    async (cpsId, expectedProfile) => {
+      const normalizedCpsId = normalizeCpsId(cpsId);
+      if (!normalizedCpsId || !expectedProfile?.profileId || !expectedProfile?.plugCycleId || !expectedProfile?.plugEventId) return null;
+      const response = await fetch(`${GOVERNANCE_API_BASE}/cps/${encodeURIComponent(normalizedCpsId)}/revision`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          profileId: expectedProfile.profileId,
+          plugCycleId: expectedProfile.plugCycleId,
+          plugEventId: expectedProfile.plugEventId,
+        }),
+      });
+      const data = await response.json().catch(() => null);
+      if (!response.ok || !data?.profile) throw new Error(data?.error || 'Unable to create Governance Policy Revision.');
+      const activeProfile = data.activeProfile
+        ? { ...data.activeProfile, pendingRevision: data.profile }
+        : null;
+      if (activeProfile) applyGovernanceProfileToState(normalizedCpsId, activeProfile);
+      setLog((prev) => [...prev, {
+        time: new Date().toLocaleTimeString(),
+        message: `[GOVERNANCE] ${normalizedCpsId} policy revision ${data.profile.profileId} v${data.profile.profileVersion} created as PENDING_APPROVAL; prior approved profile remains effective.`,
+      }]);
+      return data.profile;
     },
     [applyGovernanceProfileToState]
   );
@@ -3833,7 +3874,12 @@ export const CPSProvider = ({ children, acsmId, config, initialCognitiveHcmInges
         );
         const data = await response.json();
         if (!response.ok) throw new Error(data?.error || 'Governance update failed.');
-        applyGovernanceProfileToState(normalizedCpsId, data.profile);
+        const activeProfile = data.activeProfile
+          ? { ...data.activeProfile, ...(data.profile?.revisionType === 'POLICY_REVISION' && data.profile?.status === 'PENDING_APPROVAL'
+            ? { pendingRevision: data.profile }
+            : {}) }
+          : data.profile;
+        applyGovernanceProfileToState(normalizedCpsId, activeProfile);
         setLog((prev) => [
           ...prev,
           {
@@ -3880,7 +3926,7 @@ export const CPSProvider = ({ children, acsmId, config, initialCognitiveHcmInges
         );
         const data = await response.json();
         if (!response.ok) throw new Error(data?.error || 'Governance rejection failed.');
-        applyGovernanceProfileToState(normalizedCpsId, data.profile);
+        applyGovernanceProfileToState(normalizedCpsId, data.activeProfile || data.profile);
         setLog((prev) => [
           ...prev,
           {
@@ -4921,7 +4967,7 @@ export const CPSProvider = ({ children, acsmId, config, initialCognitiveHcmInges
         next[String(cpsRef.topic || '').toLowerCase()] ||
         cpsRef;
 
-      const isCpsLai1 = isPhysicalCps(baseObj || cpsRef);
+      const isCpsLai1 = normalizeCpsId(baseObj?.id || baseObj?.cpsId || cpsRef?.id || cpsRef?.cpsId) === 'cpslai1';
       const canonicalPhase = isCpsLai1 ? cpsLai1CanonicalLifecycleRef.current : null;
       const requestedPhase = getCpsLifecyclePhase(patch) || getCpsLifecyclePhase(baseObj);
       const protectedPhase =
@@ -5797,7 +5843,92 @@ export const CPSProvider = ({ children, acsmId, config, initialCognitiveHcmInges
         return;
       }
 
+      if (normalizeTopic(topic) === 'acsm/cpslai1/reasoning') {
+        const validPhysicalReasoning = parsed?.contractVersion === 'CPSLAI1_PHYSICAL_REASONING_V1' &&
+          parsed?.cpsId === 'cpslai1' && parsed?.outputTopic === 'acsm/cpslai1/reasoning' &&
+          ['NORMAL', 'DEVIATION_DETECTED', 'INACTIVE', 'INSUFFICIENT_EVIDENCE', 'COMMUNICATION_LOST'].includes(parsed?.reasoningState) &&
+          typeof parsed?.reasoningId === 'string' && typeof parsed?.modelVersion === 'string' &&
+          Array.isArray(parsed?.deviations) && Array.isArray(parsed?.limitations) &&
+          !('prediction' in parsed) && !('recommendation' in parsed) && !('diagnosis' in parsed);
+        if (!validPhysicalReasoning) return;
+        const incomingAt = Date.parse(parsed.evaluatedAt || parsed.timestamp || '');
+        setCpsAnalyticsState((prev) => {
+          const current = prev?.cpslai1?.physicalReasoning;
+          const currentAt = Date.parse(current?.evaluatedAt || current?.timestamp || '');
+          if (Number.isFinite(currentAt) && Number.isFinite(incomingAt) && incomingAt < currentAt) return prev;
+          if (current?.reasoningId === parsed.reasoningId) return prev;
+          return { ...prev, cpslai1: { ...(prev?.cpslai1 || {}), physicalReasoning: parsed, physicalReasoningLastUpdate: parsed.evaluatedAt || parsed.timestamp } };
+        });
+        return;
+      }
+
+      if (normalizeTopic(topic) === 'acsm/cpslai1/prediction') {
+        const validPhysicalPrediction = parsed?.contractVersion === 'CPSLAI1_PHYSICAL_PREDICTION_V1' &&
+          parsed?.cpsId === 'cpslai1' && parsed?.outputTopic === 'acsm/cpslai1/prediction' &&
+          ['PREDICTION_GENERATED', 'PREDICTION_EVALUATED', 'INACTIVE', 'COMMUNICATION_LOST', 'INSUFFICIENT_EVIDENCE'].includes(parsed?.predictionState) &&
+          typeof parsed?.predictionId === 'string' && typeof parsed?.modelVersion === 'string' &&
+          parsed?.predictedValues && typeof parsed.predictedValues === 'object' &&
+          parsed?.evaluationMetrics && typeof parsed.evaluationMetrics === 'object' && Array.isArray(parsed?.limitations);
+        if (!validPhysicalPrediction) return;
+        const incomingAt = Date.parse(parsed.issuedAt || parsed.evaluatedAt || parsed.timestamp || '');
+        setCpsAnalyticsState((prev) => {
+          const current = prev?.cpslai1?.physicalPrediction;
+          const currentAt = Date.parse(current?.issuedAt || current?.evaluatedAt || current?.timestamp || '');
+          if (Number.isFinite(currentAt) && Number.isFinite(incomingAt) && incomingAt < currentAt) return prev;
+          if (current?.predictionId === parsed.predictionId) return prev;
+          return { ...prev, cpslai1: { ...(prev?.cpslai1 || {}), physicalPrediction: parsed, physicalPredictionLastUpdate: parsed.evaluatedAt || parsed.timestamp } };
+        });
+        return;
+      }
+
+      if (normalizeTopic(topic) === 'acsm/cpslai1/recommendation') {
+        const validPhysicalRecommendation = parsed?.contractVersion === 'CPSLAI1_PHYSICAL_RECOMMENDATION_V1' &&
+          parsed?.cpsId === 'cpslai1' && parsed?.outputTopic === 'acsm/cpslai1/recommendation' &&
+          ['NO_ACTION_REQUIRED', 'RECOMMENDATION_GENERATED', 'HUMAN_REVIEW_REQUIRED', 'INACTIVE', 'INSUFFICIENT_EVIDENCE', 'COMMUNICATION_LOST'].includes(parsed?.recommendationState) &&
+          typeof parsed?.recommendationId === 'string' && typeof parsed?.modelVersion === 'string' &&
+          typeof parsed?.action === 'string' && typeof parsed?.description === 'string' &&
+          typeof parsed?.rationale === 'string' && typeof parsed?.requiresHumanReview === 'boolean' &&
+          parsed?.evidence && Array.isArray(parsed.evidence.references) && Array.isArray(parsed?.limitations) &&
+          !('governableAction' in parsed) && !('physicalCommand' in parsed);
+        if (!validPhysicalRecommendation) return;
+        const incomingAt = Date.parse(parsed.timestamp || '');
+        setCpsAnalyticsState((prev) => {
+          const current = prev?.cpslai1?.physicalRecommendation;
+          const currentAt = Date.parse(current?.timestamp || '');
+          if (Number.isFinite(currentAt) && Number.isFinite(incomingAt) && incomingAt < currentAt) return prev;
+          if (current?.recommendationId === parsed.recommendationId) return prev;
+          return { ...prev, cpslai1: { ...(prev?.cpslai1 || {}), physicalRecommendation: parsed, physicalRecommendationLastUpdate: parsed.timestamp } };
+        });
+        return;
+      }
+
       if (topic.endsWith('/learning')) {
+        if (normalizeTopic(topic) === 'acsm/cpslai1/learning' && parsed?.contractVersion === 'CPSLAI1_PHYSICAL_LEARNING_V1') {
+          const validPhysicalLearning = parsed.cpsId === 'cpslai1' &&
+            parsed.outputTopic === 'acsm/cpslai1/learning' &&
+            parsed.learningMethod === 'INCREMENTAL_QUALIFIED_PHYSICAL_STATISTICS_V1' &&
+            ['INSUFFICIENT_EVIDENCE', 'PRELIMINARY', 'LEARNING', 'READY'].includes(parsed.modelStatus) &&
+            typeof parsed.modelId === 'string' && typeof parsed.modelVersion === 'string' &&
+            parsed.learnedProfiles && typeof parsed.learnedProfiles === 'object' &&
+            Array.isArray(parsed.methodologicalLimitations) &&
+            !('reasoning' in parsed) && !('prediction' in parsed) && !('recommendation' in parsed);
+          if (!validPhysicalLearning) return;
+          const incomingAt = Date.parse(parsed.updatedAt || parsed.timestamp || '');
+          setCpsAnalyticsState((prev) => {
+            const current = prev?.cpslai1?.physicalLearning;
+            const currentAt = Date.parse(current?.updatedAt || current?.timestamp || '');
+            if (Number.isFinite(currentAt) && Number.isFinite(incomingAt) && incomingAt < currentAt) return prev;
+            return {
+              ...prev,
+              cpslai1: {
+                ...(prev?.cpslai1 || {}),
+                physicalLearning: parsed,
+                physicalLearningLastUpdate: parsed.updatedAt || parsed.timestamp || null,
+              },
+            };
+          });
+          return;
+        }
         const normalized = normalizeLocalIntelligencePayload(parsed, topic);
 
         if (!normalized?.cpsId) return;
@@ -6120,7 +6251,7 @@ export const CPSProvider = ({ children, acsmId, config, initialCognitiveHcmInges
         });
         publishCpsLai1LifecyclePhase(cps, cps.lifecyclePhase);
 
-        return true;
+        return cps;
       } catch (err) {
         setLog((prev) => [
           ...prev,
@@ -6272,7 +6403,7 @@ export const CPSProvider = ({ children, acsmId, config, initialCognitiveHcmInges
               throw new Error(`Registration rejected for ${rawId} (${normalizedId || 'unknown'}).`);
             }
 
-            return { rawId, normalizedId, registered: true };
+            return { rawId, normalizedId, registered: registered };
           })
         );
 
@@ -6284,6 +6415,94 @@ export const CPSProvider = ({ children, acsmId, config, initialCognitiveHcmInges
           .map(({ result, index }) =>
             result.reason?.message || `CPS item ${index + 1} failed to register.`
           );
+
+        try {
+          const lifecycleResponse = await fetch('/api/acsm/plug', { cache: 'no-store' });
+          const lifecycleState = await lifecycleResponse.json();
+          if (lifecycleResponse.ok && Array.isArray(lifecycleState?.assets)) {
+            const registeredCps = results
+              .filter((result) => result.status === 'fulfilled' && result.value?.registered)
+              .map((result) => result.value.registered);
+            if (cancelled) return;
+
+            const restoredPlay = [];
+            const restoredIds = new Set();
+
+            for (const asset of lifecycleState.assets) {
+              const cpsId = normalizeCpsId(asset?.cps?.cpsId || asset?.cps?.id);
+              const registered = registeredCps.find((item) => normalizeCpsId(item?.id) === cpsId);
+              const activeProfile = asset?.governance?.activeProfile || null;
+
+              if (!registered) continue;
+
+              const lifecyclePhase = getCpsLifecyclePhase(asset?.cps) || 'registered';
+
+              const hydrated = {
+                ...registered,
+                lifecyclePhase,
+                lifecycle: lifecycleWithPhase(registered, lifecyclePhase),
+                governanceProfile: activeProfile,
+                governanceStatus: activeProfile?.status || GOVERNANCE_STATUS.NOT_DEFINED,
+                playAuthorization: lifecyclePhase === 'play' && activeProfile
+                  ? asset?.cps?.playAuthorization || null
+                  : null,
+              };
+
+              restoredIds.add(cpsId);
+
+              if (cpsId === 'cpslai1') {
+                const validRestoredPhase =
+                  lifecyclePhase === 'play'
+                    ? hasConfirmedPlayMembership(hydrated)
+                    : lifecyclePhase === 'plug' || lifecyclePhase === 'unplug';
+
+                cpsLai1CanonicalLifecycleRef.current =
+                  validRestoredPhase ? lifecyclePhase : null;
+              }
+
+              patchRegistryCps(registered, {
+                lifecyclePhase,
+                lifecycle: hydrated.lifecycle,
+                governanceProfile: activeProfile,
+                governanceStatus: hydrated.governanceStatus,
+                playAuthorization: hydrated.playAuthorization,
+              });
+
+              setGovernanceProfiles((prev) => {
+                const next = { ...prev };
+                if (activeProfile) {
+                  next[cpsId] = activeProfile;
+                } else {
+                  delete next[cpsId];
+                }
+                return next;
+              });
+
+              if (hasConfirmedPlayMembership(hydrated)) {
+                restoredPlay.push(hydrated);
+              }
+            }
+
+            setAddedCPS((prev) => {
+              const byId = new Map(
+                prev
+                  .filter((item) => !restoredIds.has(normalizeCpsId(item?.id)))
+                  .map((item) => [normalizeCpsId(item?.id), item])
+              );
+
+              for (const item of restoredPlay) {
+                byId.set(normalizeCpsId(item.id), item);
+              }
+
+              return [...byId.values()];
+            });
+          }
+        } catch (error) {
+          setLog((prev) => [...prev, {
+            time: new Date().toLocaleTimeString(),
+            message: `[PPU_HYDRATION_WARN] Could not restore persisted Plug/Play state: ${error?.message || error}.`,
+          }]);
+        }
 
         setLog((prev) => [
           ...prev,
@@ -6313,7 +6532,7 @@ export const CPSProvider = ({ children, acsmId, config, initialCognitiveHcmInges
     return () => {
       cancelled = true;
     };
-  }, [acsmConfig.id, registerCPS]);
+  }, [acsmConfig.id, patchRegistryCps, registerCPS]);
 
   const publishLifecycleCommand = useCallback(
     (cps, action) => {
@@ -6760,6 +6979,9 @@ export const CPSProvider = ({ children, acsmId, config, initialCognitiveHcmInges
             '+/oee',
             '+/learning',
             'acsm/+/learning',
+            'acsm/cpslai1/reasoning',
+            'acsm/cpslai1/prediction',
+            'acsm/cpslai1/recommendation',
             '+/local/adaptive',
             '+/level2/intelligence',
             ACSM_TOPICS.wildcardOee,
@@ -7042,12 +7264,15 @@ export const CPSProvider = ({ children, acsmId, config, initialCognitiveHcmInges
             return;
           }
 
-          const isAnalyticsTopic =
+          const isAnalyticsTopic = !isPhysicalIndicatorContractTopic(normIncoming) && (
             isLevel2IntelligenceTopic(normIncoming) ||
             LEVEL3_INPUT_TOPICS.includes(normIncoming) ||
             COORDINATOR_REMOTE_TOPICS.includes(normIncoming) ||
             normIncoming.endsWith('/learning') ||
             normIncoming.endsWith('/oee') ||
+            normIncoming === 'acsm/cpslai1/reasoning' ||
+            normIncoming === 'acsm/cpslai1/prediction' ||
+            normIncoming === 'acsm/cpslai1/recommendation' ||
             normIncoming === ACSM_TOPICS.globalOee ||
             normIncoming === ACSM_TOPICS.globalReasoning ||
             normIncoming === ACSM_TOPICS.globalLearning ||
@@ -7057,7 +7282,8 @@ export const CPSProvider = ({ children, acsmId, config, initialCognitiveHcmInges
             normIncoming === ACSM_TOPICS.chainCoordinatorOutput ||
             normIncoming === ACSM_TOPICS.chainKnowledgeGlobal ||
             normIncoming === ACSM_TOPICS.chainKnowledgeExecutive ||
-            normIncoming === ACSM_TOPICS.supplyChainReasoning;
+            normIncoming === ACSM_TOPICS.supplyChainReasoning
+          );
 
           if (isAnalyticsTopic) {
             handleAnalyticsMessageRef.current?.(normIncoming, message);
@@ -7187,6 +7413,67 @@ export const CPSProvider = ({ children, acsmId, config, initialCognitiveHcmInges
           );
 
           if (!owner) return;
+
+          // CPS-LAI-02/03 operational indicators use the qualified physical
+          // contract on the canonical topics. The optional /physical namespace
+          // remains accepted only for historical replay compatibility.
+          const physicalMatch = normIncoming.match(/^(cpslai2|cpslai3)\/(?:physical\/)?(data|status|oee|health)$/);
+          if (physicalMatch) {
+            const [, physicalCpsId, kind] = physicalMatch;
+            if (normalizeCpsId(owner?.id ?? owner?.cpsId) !== physicalCpsId) return;
+            const payload = safeParseJson(message);
+            if (!payload || normalizeCpsId(payload?.cpsId) !== physicalCpsId) return;
+            const receivedAt = Date.now();
+            const physicalMonitoring = mergePhysicalIndicatorContract(
+              physicalMonitoringRef.current[physicalCpsId] || owner?.physicalMonitoring || {},
+              kind,
+              payload,
+              receivedAt
+            );
+            if (physicalMonitoring === (physicalMonitoringRef.current[physicalCpsId] || owner?.physicalMonitoring)) return;
+            physicalMonitoringRef.current[physicalCpsId] = physicalMonitoring;
+            const physicalState = getPhysicalContractState(physicalMonitoring, receivedAt);
+            // Keep a direct read-model projection for consumers that do not
+            // inspect the cumulatively merged physicalMonitoring object.
+            const physicalOeeProjection = kind === 'oee'
+              ? { physicalOee: physicalMonitoring?.oee || null }
+              : {};
+            setAddedCPS((prev) => prev.map((cps) =>
+              normalizeCpsId(cps?.id ?? cps?.cpsId) === physicalCpsId
+                ? { ...cps, physicalMonitoring, ...physicalOeeProjection }
+                : cps
+            ));
+            patchRegistryCpsRef.current?.(owner, { physicalMonitoring, ...physicalOeeProjection });
+            if (telemetryCommunicationTimersRef.current[physicalCpsId]) {
+              clearTimeout(telemetryCommunicationTimersRef.current[physicalCpsId]);
+              delete telemetryCommunicationTimersRef.current[physicalCpsId];
+            }
+            telemetryCommunicationReceivedAtRef.current[physicalCpsId] = receivedAt;
+            setTelemetryCommunication((prev) => ({ ...prev, [physicalCpsId]: physicalState.fresh }));
+            if (physicalState.fresh) {
+              const expiresIn = Math.max(0, 6000 - (physicalState.ageMs || 0));
+              telemetryCommunicationTimersRef.current[physicalCpsId] = setTimeout(() => {
+                if (telemetryCommunicationReceivedAtRef.current[physicalCpsId] !== receivedAt) return;
+                setTelemetryCommunication((prev) => ({ ...prev, [physicalCpsId]: false }));
+                const latest = Object.values(registryRef.current || {}).find((cps) =>
+                  normalizeCpsId(cps?.id ?? cps?.cpsId) === physicalCpsId
+                ) || owner;
+                const staleMonitoring = {
+                  ...(physicalMonitoringRef.current[physicalCpsId] || latest?.physicalMonitoring || physicalMonitoring),
+                  fresh: false,
+                };
+                physicalMonitoringRef.current[physicalCpsId] = staleMonitoring;
+                setAddedCPS((prev) => prev.map((cps) =>
+                  normalizeCpsId(cps?.id ?? cps?.cpsId) === physicalCpsId
+                    ? { ...cps, physicalMonitoring: staleMonitoring }
+                    : cps
+                ));
+                patchRegistryCpsRef.current?.(latest, { physicalMonitoring: staleMonitoring });
+                delete telemetryCommunicationTimersRef.current[physicalCpsId];
+              }, expiresIn);
+            }
+            return;
+          }
 
           const isAck =
             normIncoming.endsWith(`/${ACK_TOPIC_SUFFIX}`) ||
@@ -7346,30 +7633,24 @@ export const CPSProvider = ({ children, acsmId, config, initialCognitiveHcmInges
               return;
             }
 
-            if (!isNewerSnapshot(data?.ts ?? data?.timestamp, owner?.health?.lastUpdate)) return;
-
-            setAddedCPS((prev) =>
-              prev.map((c) =>
-                c.id === owner.id
-                  ? {
-                      ...c,
-                      health: {
-                        score: data?.score ?? data?.health ?? data?.healthScore ?? c?.health?.score ?? null,
-                        label: data?.healthState ?? data?.state ?? data?.healthLabel ?? c?.health?.label ?? null,
-                        healthType: data?.healthType ?? c?.health?.healthType ?? null,
-                        communication: data?.communication ?? c?.health?.communication ?? null,
-                        evidence: data?.evidence ?? c?.health?.evidence ?? null,
-                        note: data?.note ?? c?.health?.note ?? null,
-                        sourceStatus: data?.sourceStatus ?? c?.health?.sourceStatus ?? null,
-                        lastUpdate: data?.timestamp ?? data?.ts ?? Date.now(),
-                      },
-                    }
-                  : c
-              )
-            );
-
-            patchRegistryCpsRef.current?.(owner, {
-              health: {
+            let acceptedHealth;
+            if (healthOwnerId === 'cpslai1') {
+              const physicalHealth = validateCpsLai1PhysicalHealth(data);
+              if (!physicalHealth.ok) {
+                setLog((prev) => [
+                  ...prev,
+                  {
+                    time: new Date().toLocaleTimeString(),
+                    message: `[HEALTH] rejected non-qualified CPS-LAI-01 payload: ${physicalHealth.errors.join(', ')}`,
+                  },
+                ]);
+                return;
+              }
+              if (!isNewerSnapshot(data.timestamp, owner?.health?.lastUpdate)) return;
+              acceptedHealth = physicalHealth.value;
+            } else {
+              if (!isNewerSnapshot(data?.ts ?? data?.timestamp, owner?.health?.lastUpdate)) return;
+              acceptedHealth = {
                 score: data?.score ?? data?.health ?? data?.healthScore ?? owner?.health?.score ?? null,
                 label: data?.healthState ?? data?.state ?? data?.healthLabel ?? owner?.health?.label ?? null,
                 healthType: data?.healthType ?? owner?.health?.healthType ?? null,
@@ -7378,7 +7659,22 @@ export const CPSProvider = ({ children, acsmId, config, initialCognitiveHcmInges
                 note: data?.note ?? owner?.health?.note ?? null,
                 sourceStatus: data?.sourceStatus ?? owner?.health?.sourceStatus ?? null,
                 lastUpdate: data?.timestamp ?? data?.ts ?? Date.now(),
-              },
+              };
+            }
+
+            setAddedCPS((prev) =>
+              prev.map((c) =>
+                c.id === owner.id
+                  ? {
+                      ...c,
+                      health: acceptedHealth,
+                    }
+                  : c
+              )
+            );
+
+            patchRegistryCpsRef.current?.(owner, {
+              health: acceptedHealth,
             });
 
             return;
@@ -7424,11 +7720,19 @@ export const CPSProvider = ({ children, acsmId, config, initialCognitiveHcmInges
               };
             }
 
-            if (!isNewerSnapshot(data?.ts ?? data?.timestamp, owner?.globalState?.lastUpdate)) return;
+            const statusTimestamp = normalizeSnapshotTimestamp(data?.ts ?? data?.timestamp);
+            const currentObservationTimestamp = normalizeSnapshotTimestamp(owner?.globalState?.lastUpdate);
+            const isSamePhysicalObservation = isPhysicalCps(owner) &&
+              statusTimestamp !== null && statusTimestamp === currentObservationTimestamp;
+            if (
+              !isNewerSnapshot(data?.ts ?? data?.timestamp, owner?.globalState?.lastUpdate) &&
+              !isSamePhysicalObservation
+            ) return;
 
             const isCpsLai1Status = normalizeCpsId(owner?.id) === 'cpslai1';
             const isCpsLai2Status = normalizeCpsId(owner?.id) === 'cpslai2';
             const isCpsLai3Status = normalizeCpsId(owner?.id) === 'cpslai3';
+            const isPhysicalStatus = isCpsLai1Status || isCpsLai2Status || isCpsLai3Status;
             const explicitOperationalState = isCpsLai1Status || isCpsLai2Status || isCpsLai3Status
               ? getStatusOperationalState(data)
               : getExplicitOperationMode(data);
@@ -7439,10 +7743,14 @@ export const CPSProvider = ({ children, acsmId, config, initialCognitiveHcmInges
             const nextGlobalState = {
               ...(owner.globalState || {}),
               state:
-                explicitCanonicalState ?? (data?.state || owner?.globalState?.state || null),
+                isPhysicalStatus
+                  ? owner?.globalState?.state ?? null
+                  : explicitCanonicalState ?? (data?.state || owner?.globalState?.state || null),
               status:
-                explicitCanonicalState ??
-                (data?.status || data?.state || owner?.globalState?.status || null),
+                isPhysicalStatus
+                  ? owner?.globalState?.status ?? null
+                  : explicitCanonicalState ??
+                    (data?.status || data?.state || owner?.globalState?.status || null),
               playEnabled:
                 typeof data?.playEnabled === 'boolean'
                   ? data.playEnabled
@@ -7452,19 +7760,12 @@ export const CPSProvider = ({ children, acsmId, config, initialCognitiveHcmInges
               featureCount:
                 data?.featureCount ?? owner?.globalState?.featureCount ?? owner?.funcionalidades?.length ?? 0,
               summary: data?.summary || owner?.globalState?.summary || '',
-              lastUpdate: data?.ts ?? Date.now(),
+              lastUpdate:
+                normalizeSnapshotTimestamp(data?.ts ?? data?.timestamp) ?? Date.now(),
             };
             const nextCanonicalState = canonicalOperationMode(
               explicitCanonicalState ?? nextGlobalState.state ?? nextGlobalState.status
             );
-            const operationalHealth = isCpsLai1Status
-              ? buildCpsOperationalHealth({
-                  cpsId: owner.id,
-                  communication: data?.communication,
-                  operationalState: nextCanonicalState,
-                  timestamp: data?.timestamp ?? data?.ts ?? new Date(),
-                })
-              : null;
             if (nextCanonicalState === 'maintenance') {
               recordMaintenanceEnteredRef.current?.(
                 owner,
@@ -7475,10 +7776,16 @@ export const CPSProvider = ({ children, acsmId, config, initialCognitiveHcmInges
             const nextOperationalData = isCpsLai1Status
               ? applyPhysicalStatus(owner, data)
               : isCpsLai2Status
-                ? { ...(owner?.operationalData || {}) }
+                ? {
+                    ...(owner?.operationalData || {}),
+                    physicalOperationalState: data?.operationalState ?? 'UNKNOWN',
+                    physicalOperationalStateEvidence: data?.operationalStateEvidence ?? null,
+                  }
               : isCpsLai3Status
                 ? {
                     ...(owner?.operationalData || {}),
+                    physicalOperationalState: data?.operationalState ?? 'UNKNOWN',
+                    physicalOperationalStateEvidence: data?.operationalStateEvidence ?? null,
                     operationModeRaw:
                       data?.operationModeRaw ?? owner?.operationalData?.operationModeRaw ?? null,
                     operationModeSemanticStatus:
@@ -7490,7 +7797,7 @@ export const CPSProvider = ({ children, acsmId, config, initialCognitiveHcmInges
             if (!isCpsLai1Status && !isCpsLai2Status && !isCpsLai3Status) {
               rememberOperationMode(owner, nextCanonicalState);
             }
-            const nextLifecyclePhase = isCpsLai1Status ? null : getCpsLifecyclePhase(data);
+            const nextLifecyclePhase = isPhysicalStatus ? null : getCpsLifecyclePhase(data);
             const lifecyclePatch = nextLifecyclePhase
               ? {
                   lifecycle: lifecycleWithPhase(owner, nextLifecyclePhase),
@@ -7504,9 +7811,16 @@ export const CPSProvider = ({ children, acsmId, config, initialCognitiveHcmInges
                   ? {
                       ...c,
                       ...lifecyclePatch,
-                      status: mapOperationalStateToDisplayStatus(nextCanonicalState),
-                      operationalState: nextCanonicalState,
-                      globalState: nextGlobalState,
+                      status: isPhysicalStatus
+                        ? c.status
+                        : mapOperationalStateToDisplayStatus(nextCanonicalState),
+                      operationalState: isPhysicalStatus ? c.operationalState : nextCanonicalState,
+                      // Physical status carries observational state only. Do
+                      // not replace the authorized PPU/system state with the
+                      // owner snapshot captured by this MQTT callback.
+                      globalState: isPhysicalStatus
+                        ? { ...(c?.globalState || {}), lastUpdate: nextGlobalState.lastUpdate }
+                        : nextGlobalState,
                       // cpslai3/data is the sole source of its physical mode evidence.
                       // A near-simultaneous /status message may hold a pre-render owner
                       // snapshot and must not replace the evidence just stored by /data.
@@ -7518,55 +7832,23 @@ export const CPSProvider = ({ children, acsmId, config, initialCognitiveHcmInges
                       ...(isCpsLai1Status
                         ? { operationalData: applyPhysicalStatus(c, data) }
                         : {}),
-                      ...(operationalHealth
-                        ? {
-                            health: {
-                              score: operationalHealth.score,
-                              label: operationalHealth.healthState,
-                              healthType: operationalHealth.healthType,
-                              communication: operationalHealth.communication,
-                              evidence: operationalHealth.evidence,
-                              note: operationalHealth.note,
-                              lastUpdate: operationalHealth.timestamp,
-                            },
-                          }
-                        : {}),
                     }
                   : c
               )
             );
             patchRegistryCpsRef.current?.(owner, {
               ...lifecyclePatch,
-              status: mapOperationalStateToDisplayStatus(nextCanonicalState),
-              operationalState: nextCanonicalState,
-              globalState: nextGlobalState,
-              ...(isCpsLai3Status ? {} : { operationalData: nextOperationalData }),
-              ...(operationalHealth
+              ...(!isPhysicalStatus
                 ? {
-                    health: {
-                      score: operationalHealth.score,
-                      label: operationalHealth.healthState,
-                      healthType: operationalHealth.healthType,
-                      communication: operationalHealth.communication,
-                      evidence: operationalHealth.evidence,
-                      note: operationalHealth.note,
-                      lastUpdate: operationalHealth.timestamp,
-                    },
+                    status: mapOperationalStateToDisplayStatus(nextCanonicalState),
+                    operationalState: nextCanonicalState,
                   }
                 : {}),
+              globalState: isPhysicalStatus
+                ? { lastUpdate: nextGlobalState.lastUpdate }
+                : nextGlobalState,
+              ...(isCpsLai3Status ? {} : { operationalData: nextOperationalData }),
             });
-            if (isCpsLai1Status) {
-              publishCpsOperationalHealth({
-                client,
-                topic: joinTopic(owner.topic, HEALTH_TOPIC_SUFFIX),
-                cpsId: owner.id,
-                status: {
-                  communication: data?.communication,
-                  operationalState: nextCanonicalState,
-                  timestamp: data?.timestamp ?? data?.ts ?? new Date(),
-                },
-              });
-            }
             return;
           }
 
@@ -7855,7 +8137,13 @@ export const CPSProvider = ({ children, acsmId, config, initialCognitiveHcmInges
 
             if (!isNewerSnapshot(data?.ts ?? data?.timestamp, owner?.operationalData?.lastUpdate)) return;
 
-            if (!isCpsOperationallyRunning(ownerForDataCheck)) {
+            // Physical monitoring is evidence-driven and independent from the
+            // logical PPU state.  A CPS may legitimately publish while its PPU
+            // state is INIT/UNKNOWN, so only legacy/non-physical CPS keep this
+            // execution-state gate.
+            const isPhysicalMonitoringData =
+              isCpsLai1Data || isCpsLai2Data || isCpsLai3Data;
+            if (!isPhysicalMonitoringData && !isCpsOperationallyRunning(ownerForDataCheck)) {
               if (data && runtimeDataOperationMode !== null) {
                 rememberOperationMode(owner, runtimeDataOperationMode);
                 const nextOperationalData = operationalDataWithMode(owner, runtimeDataOperationMode);
@@ -7922,6 +8210,16 @@ export const CPSProvider = ({ children, acsmId, config, initialCognitiveHcmInges
                   : {}),
                 lastUpdate: normalizeSnapshotTimestamp(data?.ts ?? data?.timestamp) ?? Date.now(),
               };
+              const physicalObservationState = isPhysicalMonitoringData
+                ? {
+                    globalState: {
+                      ...(owner?.globalState || {}),
+                      // Advance only the observation time; never infer or alter
+                      // the logical PPU state from a physical telemetry sample.
+                      lastUpdate: operationalDataPatch.lastUpdate,
+                    },
+                  }
+                : {};
               const cpsLai3PhysicalDerivation = isCpsLai3Data
                 ? deriveCpsLai3PhysicalOperationMode({
                     cpsId: 'cpslai3',
@@ -7972,11 +8270,19 @@ export const CPSProvider = ({ children, acsmId, config, initialCognitiveHcmInges
                     ? isCpsLai1Data
                       ? {
                           ...c,
+                          globalState: {
+                            ...(c?.globalState || {}),
+                            lastUpdate: operationalDataPatch.lastUpdate,
+                          },
                           operationalData: mergeNonStatusOperationalData(c, operationalDataPatch),
                         }
                       : isCpsLai2Data
                         ? {
                             ...c,
+                            globalState: {
+                              ...(c?.globalState || {}),
+                              lastUpdate: operationalDataPatch.lastUpdate,
+                            },
                             operationalData: {
                               ...(c?.operationalData || {}),
                               ...nextOperationalData,
@@ -7985,6 +8291,10 @@ export const CPSProvider = ({ children, acsmId, config, initialCognitiveHcmInges
                         : isCpsLai3Data
                           ? {
                               ...c,
+                              globalState: {
+                                ...(c?.globalState || {}),
+                                lastUpdate: operationalDataPatch.lastUpdate,
+                              },
                               operationalData: {
                                 ...(c?.operationalData || {}),
                                 ...nextOperationalData,
@@ -8002,11 +8312,11 @@ export const CPSProvider = ({ children, acsmId, config, initialCognitiveHcmInges
               patchRegistryCpsRef.current?.(
                 owner,
                 isCpsLai1Data
-                  ? { operationalData: operationalDataPatch }
+                  ? { ...physicalObservationState, operationalData: operationalDataPatch }
                   : isCpsLai2Data
-                    ? { operationalData: nextOperationalData }
+                    ? { ...physicalObservationState, operationalData: nextOperationalData }
                     : isCpsLai3Data
-                      ? { operationalData: nextOperationalData }
+                      ? { ...physicalObservationState, operationalData: nextOperationalData }
                     : {
                       status: mapOperationalStateToDisplayStatus(nextOperationalData.operationMode),
                       operationalState: canonicalOperationMode(nextOperationalData.operationMode),
@@ -8133,7 +8443,7 @@ export const CPSProvider = ({ children, acsmId, config, initialCognitiveHcmInges
       const lifecycleCandidate = cps;
 
       if (
-        isPhysicalCps(lifecycleCandidate) &&
+        normalizeCpsId(lifecycleCandidate?.id || lifecycleCandidate?.cpsId) === 'cpslai1' &&
         !canTransitionCpsLai1Lifecycle(cpsLai1CanonicalLifecycleRef.current, 'play')
       ) return false;
 
@@ -8151,52 +8461,74 @@ export const CPSProvider = ({ children, acsmId, config, initialCognitiveHcmInges
         approvedBy: governanceGate.approvedBy,
         plugCycleStatus: 'ACTIVE',
       });
+      // Play membership must be confirmed for the current governance cycle.
+
+      let transitionResponse;
+      try {
+        const response = await fetch('/api/acsm/play/transition', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          cache: 'no-store',
+          body: JSON.stringify({
+            cpsId: governedCps.id,
+            profileId: governedCps.governanceProfile?.profileId || governanceGate.profileId,
+            plugCycleId: governedCps.governanceProfile?.plugCycleId || governanceGate.plugCycleId,
+            plugEventId: governedCps.governanceProfile?.plugEventId || governanceGate.plugEventId,
+          }),
+        });
+        transitionResponse = await response.json();
+        if (!response.ok || transitionResponse?.ok !== true || transitionResponse.lifecyclePhase !== 'play') {
+          setLog((prev) => [...prev, {
+            time: new Date().toLocaleTimeString(),
+            message: `[PLAY_NOT_CONFIRMED] ${governedCps.id}: ${transitionResponse?.reason || 'BACKEND_TRANSITION_NOT_CONFIRMED'}.`,
+          }]);
+          return false;
+        }
+      } catch (error) {
+        setLog((prev) => [...prev, {
+          time: new Date().toLocaleTimeString(),
+          message: `[PLAY_NOT_CONFIRMED] ${governedCps.id}: ${error?.message || error}.`,
+        }]);
+        return false;
+      }
+
       const playAuthorization = buildConfirmedPlayAuthorization(
-        governanceGate,
+        {
+          ...governanceGate,
+          ok: true,
+          profileId: transitionResponse.playAuthorization?.profileId,
+          plugCycleId: transitionResponse.playAuthorization?.plugCycleId,
+          plugEventId: transitionResponse.playAuthorization?.plugEventId,
+        },
         governedCps.governanceProfile
       );
-      if (!playAuthorization) return false;
-
-      if (addedCPSRef.current.some((item) => item.id === governedCps.id)) return true;
+      if (!playAuthorization || transitionResponse.playAuthorization?.transitionConfirmed !== true) return false;
 
       const next = {
         ...governedCps,
-        status: mapOperationalStateToDisplayStatus('running'),
-        operationalState: 'running',
         lifecycle: lifecycleWithPhase(governedCps, 'play'),
         lifecyclePhase: 'play',
         playAuthorization,
-        globalState: {
-          ...(governedCps.globalState || {}),
-          state: 'running',
-          status: 'running',
-          playEnabled: true,
-          lastUpdate: Date.now(),
-        },
-        operationalData: operationalDataForAcsmState(governedCps, 'running'),
       };
 
-      rememberOperationMode(governedCps, 'running');
-      setAddedCPS((prev) => [...prev, next]);
+      setAddedCPS((prev) => [
+        ...prev.filter(
+          (item) => normalizeCpsId(item?.id) !== normalizeCpsId(next.id)
+        ),
+        next,
+      ]);
       patchRegistryCps(governedCps, {
-        status: mapOperationalStateToDisplayStatus('running'),
-        operationalState: 'running',
         lifecycle: next.lifecycle,
         lifecyclePhase: 'play',
         playAuthorization,
-        globalState: next.globalState,
-        operationalData: next.operationalData,
       });
-      publishLifecycleCommand(governedCps, 'play');
       return true;
     },
     [
       patchRegistryCps,
-      publishLifecycleCommand,
       refreshGovernanceProfile,
       requestLifecyclePlayGate,
       registry,
-      rememberOperationMode,
     ]
   );
 
@@ -8228,7 +8560,7 @@ export const CPSProvider = ({ children, acsmId, config, initialCognitiveHcmInges
     const lifecycleCandidate = cps;
 
     if (
-      isPhysicalCps(lifecycleCandidate) &&
+      normalizeCpsId(lifecycleCandidate?.id || lifecycleCandidate?.cpsId) === 'cpslai1' &&
       !canTransitionCpsLai1Lifecycle(cpsLai1CanonicalLifecycleRef.current, 'play')
     ) return false;
 
@@ -8361,7 +8693,7 @@ export const CPSProvider = ({ children, acsmId, config, initialCognitiveHcmInges
 );
 
   const unplugCPS = useCallback(
-    async (id) => {
+    async (id, expectedProfile = null) => {
       const normalized = normalizeCpsId(id);
       const cps = Object.values(registryRef.current || {}).find(
         (item) =>
@@ -8381,7 +8713,18 @@ export const CPSProvider = ({ children, acsmId, config, initialCognitiveHcmInges
         summary: `Manual unplug requested by ${ACTIVE_ACSM.code}.`,
         ts: Date.now(),
       };
-      const governanceProfile = cps.governanceProfile || governanceProfilesRef.current?.[cps.id] || null;
+      const currentProfile = governanceProfilesRef.current?.[normalized] ||
+        governanceProfilesRef.current?.[cps.id] || null;
+      const sameCycleIdentity = (left, right) => Boolean(
+        left?.profileId && left?.plugCycleId && left?.plugEventId &&
+        left.profileId === right?.profileId &&
+        left.plugCycleId === right?.plugCycleId &&
+        left.plugEventId === right?.plugEventId
+      );
+      if (expectedProfile && !sameCycleIdentity(expectedProfile, currentProfile)) {
+        throw new Error('Unplug blocked: the selected card no longer matches the active Plug cycle. Refresh the lifecycle projection.');
+      }
+      const governanceProfile = expectedProfile || currentProfile;
       const unplugEventId = `${normalized}-unplug-${payload.ts}`;
       if (!governanceProfile?.profileId || !governanceProfile?.plugCycleId || !governanceProfile?.plugEventId) {
         throw new Error('Unplug blocked: the active Governance Profile identity is incomplete.');
@@ -8403,9 +8746,12 @@ export const CPSProvider = ({ children, acsmId, config, initialCognitiveHcmInges
           },
         }),
       });
-      const lifecycleResult = await lifecycleResponse.json().catch(() => null);
+      const lifecycleBody = await lifecycleResponse.text().catch(() => '');
+      let lifecycleResult = null;
+      try { lifecycleResult = lifecycleBody ? JSON.parse(lifecycleBody) : null; } catch { /* retain raw backend response */ }
       if (!lifecycleResponse.ok || lifecycleResult?.ok !== true) {
-        throw new Error(lifecycleResult?.error || lifecycleResult?.reason || 'ACSM Unplug transition failed.');
+        const backendMessage = lifecycleResult?.error || lifecycleResult?.reason || lifecycleBody || lifecycleResponse.statusText;
+        throw new Error(`HTTP ${lifecycleResponse.status}: ${backendMessage || 'ACSM Unplug transition failed.'}`);
       }
       applyGovernanceProfileToState(cps.id, null);
 
@@ -8535,6 +8881,27 @@ export const CPSProvider = ({ children, acsmId, config, initialCognitiveHcmInges
     ]);
   };
 
+  const configurePhysicalOee = useCallback((cpsId, payload = {}) => {
+    const normalizedCpsId = normalizeCpsId(cpsId);
+    if (!['cpslai2', 'cpslai3'].includes(normalizedCpsId)) {
+      return Promise.reject(new Error('Physical OEE configuration is limited to CPS-LAI-02 and CPS-LAI-03.'));
+    }
+    if (!mqttClient?.connected) {
+      return Promise.reject(new Error('MQTT is not connected. The OEE configuration was not sent.'));
+    }
+    return new Promise((resolve, reject) => {
+      mqttClient.publish(
+        `control/${normalizedCpsId}`,
+        JSON.stringify({ ...payload, requestedAt: new Date().toISOString() }),
+        { qos: 1, retain: false },
+        (error) => {
+          if (error) reject(error);
+          else resolve({ acceptedForDelivery: true, cpsId: normalizedCpsId });
+        }
+      );
+    });
+  }, [mqttClient]);
+
   return (
     <CPSContext.Provider
       value={{
@@ -8560,6 +8927,7 @@ export const CPSProvider = ({ children, acsmId, config, initialCognitiveHcmInges
         governanceProfiles,
         pendingGovernanceActions,
         refreshGovernanceProfile,
+        createGovernanceProfileRevision,
         updateGovernanceProfile,
         approveGovernanceProfile,
         rejectGovernanceProfile,
@@ -8571,6 +8939,7 @@ export const CPSProvider = ({ children, acsmId, config, initialCognitiveHcmInges
         aiEnrichedAnalyticsTopic: AI_ENRICHED_ANALYTICS_TOPIC,
         setCpsAnalytics,
         getMQTTOperations,
+        configurePhysicalOee,
         ingestionBuffer,
         systemAnalytics,
         stableSystemAnalytics,

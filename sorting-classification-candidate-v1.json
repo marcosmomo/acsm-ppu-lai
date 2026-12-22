@@ -1,0 +1,71 @@
+{
+  "schemaVersion": "1.0",
+  "classifierId": "CPSLAI3_PHYSICAL_SORTING_CLASSIFICATION_CANDIDATE_V1",
+  "status": "EXPERIMENTALLY_QUALIFIED_CANDIDATE_NOT_OPERATIONALLY_PROMOTED",
+  "cpsId": "cpslai3",
+  "inputEvidence": {
+    "source": "node-red/lai/diagnostics/cpslai3-physical-sensor-validation-v1.jsonl",
+    "sha256": "d5f715274737a68d9cec01e27679138b96b8e99e9ef16fb011e63bb4c0dc1aeb",
+    "timeAuthority": "collectedAt",
+    "nominalSamplingIntervalMs": 500,
+    "classificationSensors": ["B1BG2", "B1BG3"],
+    "sequenceQualificationSensors": ["G1BG1", "B1BG1", "B1BG2", "B1BG3", "G1KF1_A1", "G1MB3"],
+    "excludedAsGroundTruth": ["iResultValue", "G1MB1", "G1MB2", "G1MB3"]
+  },
+  "prerequisites": {
+    "identifiedProductiveSequence": true,
+    "requiredStatusCodePattern": "^Good",
+    "requiredAvailability": true,
+    "maximumCandidateBatchGapMs": 1000,
+    "sequenceWindow": "from first qualified presence detection through candidate completion",
+    "completionRule": "last conveyor activity fall followed by at least 3000 ms without compatible restart",
+    "sameBatchOrdering": "UNORDERED",
+    "absenceInterpretation": "NO_SAMPLED_ACTIVATION_ONLY; does not prove absence of sub-sampling pulses"
+  },
+  "rules": [
+    {
+      "priority": 1,
+      "when": {"B1BG2ObservedTrue": true, "B1BG3ObservedTrue": true},
+      "result": "SILVER"
+    },
+    {
+      "priority": 2,
+      "when": {"B1BG2ObservedTrue": true, "B1BG3ObservedTrue": false},
+      "result": "RED"
+    },
+    {
+      "priority": 3,
+      "when": {"B1BG2ObservedTrue": false, "B1BG3ObservedTrue": false},
+      "result": "BLACK"
+    },
+    {
+      "priority": 4,
+      "when": {"B1BG2ObservedTrue": false, "B1BG3ObservedTrue": true},
+      "result": "UNKNOWN_CLASSIFICATION"
+    }
+  ],
+  "fallbacks": {
+    "INSUFFICIENT_EVIDENCE": [
+      "productive sequence not identified",
+      "bad or unavailable classification sample",
+      "coverage gap above candidate threshold",
+      "truncated detection or completion window",
+      "overlapping or ambiguous sequences"
+    ],
+    "UNKNOWN_CLASSIFICATION": [
+      "valid but unsupported sensor combination",
+      "contradictory evidence not covered by the candidate rules"
+    ]
+  },
+  "unsupported": {
+    "TRANSPARENT": "NO_EXPERIMENTAL_EVIDENCE",
+    "FOURTH_RAMP": "DOES_NOT_EXIST_IN_CONFIRMED_PHYSICAL_MAPPING"
+  },
+  "qualificationResult": {
+    "inSampleSequences": 9,
+    "inSampleMatchesToHumanExpectedCategory": 9,
+    "externalAccuracyClaim": false,
+    "humanConfirmedDestinationQuality": "9/9",
+    "autonomousQualityCalculation": false
+  }
+}

@@ -1,7 +1,9 @@
 import { createCognitiveContract, createRuntime, ExperimentalCognitiveAnalysis, normalizeOeeEvidence } from '../cps-lai-cognitive-common/cognitiveService.js';
 import { fileURLToPath } from 'node:url';
+import { getCognitiveProfile } from '../../lib/cognitive/cognitiveProfiles.mjs';
 
-export const CONTRACT = createCognitiveContract({ cpsId: 'cpslai2', station: 'Joining Station' });
+export const COGNITIVE_PROFILE = getCognitiveProfile('cpslai2');
+export const CONTRACT = createCognitiveContract({ cpsId: 'cpslai2', station: 'Joining Station', profile: COGNITIVE_PROFILE });
 export class CognitiveAnalysis extends ExperimentalCognitiveAnalysis {
   constructor(options) { super(CONTRACT, options); }
   ingest(topic, payload) {

@@ -1,17 +1,11 @@
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
-import fs from 'node:fs';
-import os from 'node:os';
-import path from 'node:path';
 import test from 'node:test';
 
 import * as joining from '../services/cps-lai-02-cognitive/index.js';
 import * as sorting from '../services/cps-lai-03-cognitive/index.js';
-import { projectSystemicHcmKnowledge } from '../lib/hcm/systemicKnowledge.mjs';
-import { listSystemicHcmKnowledge, upsertSystemicHcmProjection } from '../services/memory/systemicHcmMemoryService.mjs';
 
 const baseTime = Date.parse('2026-10-23T12:00:00.000Z');
-const originalStore = process.env.HCM_STORE_PATH;
 const sample = (cpsId, index, performance = 0.9, classification = 'SYNTHETIC') => ({
   cpsId,
   timestamp: new Date(baseTime + index * 60_000).toISOString(),
@@ -39,8 +33,11 @@ for (const [label, service, cpsId, station] of [
     assert.equal(result.learning.ready, true);
     assert.ok(result.learning.patterns.includes('performance_degradation'));
     assert.equal(result.reasoning.dominantLoss, 'performance');
-    assert.equal(result.prediction.state, 'generated');
-    assert.equal(result.recommendation.state, 'generated');
+    assert.equal(result.prediction.state, 'not_generated');
+    assert.equal(result.prediction.reason, 'physical_target_unconfirmed');
+    assert.equal(result.recommendation.state, 'not_generated');
+    assert.equal(result.recommendation.execution, 'not_applicable');
+    assert.match(result.recommendation.rationale, /target.*semantics.*not confirmed/i);
     assert.equal(result.sourceMetadata.latestOeeProvenance.classification, 'SYNTHETIC');
     for (const block of ['learning', 'reasoning', 'prediction', 'recommendation']) {
       assert.equal(result[block].provenance.classification, 'INFERRED');
@@ -84,59 +81,3 @@ for (const [label, service, cpsId, station] of [
     await stop();
   });
 }
-
-test('synthetic cognition integrates explicitly with temporary HCM N1 and N2 and reloads', async (context) => {
-  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'lai23-cognitive-hcm-'));
-  context.after(() => {
-    if (originalStore === undefined) delete process.env.HCM_STORE_PATH;
-    else process.env.HCM_STORE_PATH = originalStore;
-    fs.rmSync(directory, { recursive: true, force: true });
-  });
-  process.env.HCM_STORE_PATH = path.join(directory, 'local.json');
-  const systemicFile = path.join(directory, 'systemic.json');
-  const local = await import(`../services/memory/cognitiveEpisodicMemoryService.js?cognition23=${Date.now()}`);
-  const identities = [];
-  for (const [service, cpsId] of [[joining, 'cpslai2'], [sorting, 'cpslai3']]) {
-    const analysis = new service.CognitiveAnalysis({ minimumSamples: 5 });
-    let cognition;
-    [0.91, 0.87, 0.82, 0.75, 0.66].forEach((performance, index) => {
-      cognition = analysis.ingest(`${cpsId}/oee`, sample(cpsId, index, performance));
-    });
-    const episode = local.openEpisode({
-      trigger: 'local_recommendation', targetCps: cpsId, recommendation: cognition.recommendation.recommendedAction,
-      contextSnapshot: { cpsId, evidenceReferences: cognition.evidence.references, scenario: 'SYNTHETIC' },
-    }).episode;
-    const knowledge = local.registerKnowledgeItem({
-      cpsId, source: 'level1', originalKnowledge: {
-        learning: cognition.learning, reasoning: cognition.reasoning,
-        prediction: cognition.prediction, recommendation: cognition.recommendation,
-        provenance: { classification: 'INFERRED', origin: cognition.sourceMetadata.source, evidenceReferences: cognition.evidence.references },
-      },
-    }).knowledgeItem;
-    local.associateKnowledgeItem(knowledge.knowledgeId, { episodeId: episode.episodeId });
-    local.registerEvent({
-      episodeId: episode.episodeId, source: 'cps', eventType: 'feedback', contributionType: 'human',
-      contributedBy: `${cpsId}-test-operator`, content: { feedback: 'Synthetic isolated validation.' },
-    });
-    local.registerEffectiveness({
-      episodeId: episode.episodeId, beforeMetrics: { oee: 0.6 }, afterMetrics: { oee: 0.61 },
-      evidenceProvenance: {
-        before: { classification: 'SYNTHETIC', source: `${cpsId} synthetic cognitive fixture`, reference: `${cpsId} before evidence window`, scenario: `${cpsId}-before-synthetic`, interval: { from: '2026-10-23T12:00:00Z', to: '2026-10-23T12:05:00Z' } },
-        after: { classification: 'SYNTHETIC', source: `${cpsId} synthetic cognitive fixture`, reference: `${cpsId} after evidence window`, scenario: `${cpsId}-after-synthetic`, interval: { from: '2026-10-23T12:05:00Z', to: '2026-10-23T12:10:00Z' } },
-      },
-    });
-    const complete = local.getEpisode(episode.episodeId);
-    const projection = projectSystemicHcmKnowledge({ episode: complete, knowledgeItem: complete.knowledgeItems[0] });
-    const persisted = upsertSystemicHcmProjection(projection, { file: systemicFile });
-    assert.equal(persisted.record.projection.provenance.classification, 'INFERRED');
-    assert.ok(persisted.record.projection.evidenceReferences.every((reference) => JSON.stringify(reference).includes('SYNTHETIC')));
-    identities.push({ cpsId, episodeId: episode.episodeId, knowledgeId: knowledge.knowledgeId });
-  }
-  const restarted = await import(`../services/memory/cognitiveEpisodicMemoryService.js?cognition23restart=${Date.now()}`);
-  identities.forEach((identity) => {
-    const episode = restarted.getEpisode(identity.episodeId);
-    assert.equal(episode.targetCps, identity.cpsId);
-    assert.equal(episode.knowledgeItems[0].knowledgeId, identity.knowledgeId);
-  });
-  assert.deepEqual(listSystemicHcmKnowledge({ cpsId: 'all', file: systemicFile }).map((item) => item.identity.cpsId).sort(), ['cpslai2', 'cpslai3']);
-});

@@ -88,8 +88,14 @@ const normalizeStore = (store = {}) => {
   const profiles = {};
 
   Object.entries(profileVersions).forEach(([key, versions]) => {
-    const latest = getLatestProfile(versions);
-    if (latest) profiles[key] = latest;
+    // The explicit pointer is the effective profile. A newer policy revision
+    // remains pending and must not become active merely because it has a higher version.
+    const effective = store.profiles?.[key];
+    const latestApprovedCycleProfile = [...versions].reverse().find((profile) =>
+      profile?.revisionType !== 'POLICY_REVISION'
+    );
+    const resolved = effective || latestApprovedCycleProfile || getLatestProfile(versions);
+    if (resolved) profiles[key] = resolved;
   });
 
   return {
@@ -281,7 +287,7 @@ const buildLimitDecisions = (autonomousLimit, humanApprovalLimit) => ({
 });
 
 const normalizeEditableGovernancePolicies = (policies = {}) => {
-  const allowedPolicyKeys = new Set(['governableActions']);
+  const allowedPolicyKeys = new Set(['governableActions', 'recommendation']);
   const invalidPolicyKey = Object.keys(policies || {}).find((key) => !allowedPolicyKeys.has(key));
   if (invalidPolicyKey) {
     const error = new Error('Governance policy field is not editable.');
@@ -290,15 +296,24 @@ const normalizeEditableGovernancePolicies = (policies = {}) => {
     throw error;
   }
 
+  const hasActions = Object.prototype.hasOwnProperty.call(policies || {}, 'governableActions');
   const actions = Array.isArray(policies?.governableActions) ? policies.governableActions : [];
-  if (!actions.length) {
+  const hasRecommendation = Object.prototype.hasOwnProperty.call(policies || {}, 'recommendation');
+  const recommendation = String(policies?.recommendation || '').trim().toUpperCase();
+  if (hasRecommendation && !['ALLOW', 'DENY'].includes(recommendation)) {
+    const error = new Error('Recommendation policy must be ALLOW or DENY.');
+    error.status = 400;
+    error.details = { code: 'GOVERNANCE_RECOMMENDATION_POLICY_INVALID', recommendation };
+    throw error;
+  }
+  if ((!hasActions || !actions.length) && !hasRecommendation) {
     const error = new Error('No editable governance policies were provided.');
     error.status = 400;
     error.details = { code: 'GOVERNANCE_POLICIES_REQUIRED' };
     throw error;
   }
 
-  return actions.map((item) => {
+  const normalizedActions = actions.map((item) => {
     const action = String(item?.action || '').trim().toUpperCase();
     const autonomousLimit = Number(item?.autonomousLimit);
     const humanApprovalLimit = Number(item?.humanApprovalLimit);
@@ -326,6 +341,7 @@ const normalizeEditableGovernancePolicies = (policies = {}) => {
 
     return { action, autonomousLimit, humanApprovalLimit };
   });
+  return { actions: normalizedActions, recommendation: hasRecommendation ? recommendation : undefined, hasActions, hasRecommendation };
 };
 
 export const ensureGovernanceProfile = (cpsId) => {
@@ -338,13 +354,18 @@ export const ensureGovernanceProfile = (cpsId) => {
 
   const store = readStore();
   const versions = store.profileVersions[key] || [];
-  const active = versions.filter((item) => item?.plugCycleStatus === 'ACTIVE').at(-1) || null;
+  const effective = store.profiles[key];
+  const active = effective?.plugCycleStatus === 'ACTIVE'
+    ? effective
+    : versions.filter((item) => item?.plugCycleStatus === 'ACTIVE' && item?.revisionType !== 'POLICY_REVISION').at(-1) || null;
+  const pendingRevision = versions.filter((item) => item?.revisionType === 'POLICY_REVISION' && item?.status === GOVERNANCE_STATUS.PENDING_APPROVAL && item?.plugCycleId === active?.plugCycleId).at(-1) || null;
   return {
     profile: active,
     activeProfile: active,
     governanceStatus: active?.status || GOVERNANCE_STATUS.NOT_DEFINED,
     profiles: versions,
     history: versions,
+    pendingRevision,
     created: false,
   };
 };
@@ -359,7 +380,10 @@ export const createGovernanceProfileForPlug = async (cpsId, cps = {}, { plugEven
 
   const store = readStore();
   const versions = sortProfilesByVersion(store.profileVersions[key] || []);
-  const active = versions.filter((profile) => profile?.plugCycleStatus === 'ACTIVE').at(-1) || null;
+  const effective = store.profiles[key];
+  const active = effective?.plugCycleStatus === 'ACTIVE'
+    ? effective
+    : versions.filter((profile) => profile?.plugCycleStatus === 'ACTIVE' && profile?.revisionType !== 'POLICY_REVISION').at(-1) || null;
   const eventProfile = plugEventId
     ? versions.find((profile) => profile?.plugEventId === plugEventId) || null
     : null;
@@ -401,7 +425,9 @@ export const createGovernanceProfileForPlug = async (cpsId, cps = {}, { plugEven
   }
 
   const closedVersions = versions;
-  const latest = getLatestProfile(closedVersions);
+  const latest = [...closedVersions].reverse().find((profile) =>
+    profile?.revisionType !== 'POLICY_REVISION' || profile?.status === GOVERNANCE_STATUS.APPROVED
+  ) || getLatestProfile(closedVersions);
   {
       const profileVersion = closedVersions.length
         ? Math.max(...closedVersions.map((profile) => getProfileVersion(profile) + 1))
@@ -453,6 +479,57 @@ export const createGovernanceProfileForPlug = async (cpsId, cps = {}, { plugEven
         hcmPersistence,
       };
   }
+};
+
+export const createGovernanceProfileRevision = (cpsId, expected = {}) => {
+  const key = normalizeCpsKey(cpsId);
+  if (!key) {
+    const error = new Error('cpsId is required.');
+    error.status = 400;
+    throw error;
+  }
+  const store = readStore();
+  const current = store.profiles[key] || null;
+  assertExpectedActiveProfile(current, expected);
+  if (normalizeGovernanceStatus(current.status) !== GOVERNANCE_STATUS.APPROVED) {
+    const error = new Error('Only an approved active profile can create a policy revision.');
+    error.status = 409;
+    error.details = { code: 'GOVERNANCE_REVISION_REQUIRES_APPROVED_PROFILE', status: current.status };
+    throw error;
+  }
+  const versions = sortProfilesByVersion(store.profileVersions[key] || []);
+  const pending = versions.find((item) => item?.revisionType === 'POLICY_REVISION' &&
+    item?.plugCycleId === current.plugCycleId && item?.status === GOVERNANCE_STATUS.PENDING_APPROVAL);
+  if (pending) return { profile: clone(pending), activeProfile: clone(current), created: false, idempotent: true };
+
+  const profileVersion = versions.length ? Math.max(...versions.map(getProfileVersion)) + 1 : getProfileVersion(current) + 1;
+  const createdAt = nowIso();
+  const profile = {
+    ...buildGovernanceProfile(key, current, current, { profileVersion, status: GOVERNANCE_STATUS.PENDING_APPROVAL, createdAt }),
+    profileId: buildGovernanceProfileId(key, profileVersion),
+    previousProfileId: current.profileId,
+    previousProfileVersion: current.profileVersion,
+    plugEventId: current.plugEventId,
+    plugCycleId: current.plugCycleId,
+    plugCycleStatus: 'ACTIVE',
+    plugStartedAt: current.plugStartedAt,
+    plugClosedAt: null,
+    approvedAt: null,
+    approvedBy: null,
+    rejectedAt: null,
+    rejectedBy: null,
+    revisionType: 'POLICY_REVISION',
+  };
+  store.profileVersions[key] = sortProfilesByVersion([...versions, profile]);
+  // Keep the approved profile effective until a human approves this revision.
+  recordHistory(store, {
+    eventType: 'GOVERNANCE_POLICY_REVISION_CREATED', cpsId: key,
+    profileId: profile.profileId, profileVersion, previousProfileId: current.profileId,
+    previousProfileVersion: current.profileVersion, plugCycleId: current.plugCycleId,
+    plugEventId: current.plugEventId, status: profile.status,
+  });
+  writeStore(store);
+  return { profile: clone(profile), activeProfile: clone(current), created: true, idempotent: false };
 };
 
 const correlatedCloseIdentity = (input = {}) => {
@@ -534,7 +611,9 @@ export const closeGovernancePlugCycleCorrelated = (input = {}) => {
     unplugEventId, unplugTransitionId: transitionId, closedBy: input.closedBy || 'lifecycle-unplug' };
   store.profiles[identity.cpsId] = profile;
   store.profileVersions[identity.cpsId] = sortProfilesByVersion(
-    (store.profileVersions[identity.cpsId] || [current]).map((item) => item?.profileId === profile.profileId ? profile : item)
+    (store.profileVersions[identity.cpsId] || [current]).map((item) => item?.plugCycleId === identity.plugCycleId
+      ? { ...item, plugCycleStatus: 'CLOSED', plugClosedAt, unplugEventId, unplugTransitionId: transitionId, closedBy: input.closedBy || 'lifecycle-unplug' }
+      : item)
   );
   recordHistory(store, {
     eventType: 'GOVERNANCE_PLUG_CYCLE_CLOSED', ...identity,
@@ -573,12 +652,9 @@ export const closeGovernancePlugCycle = (cpsId, closedBy = 'lifecycle-unplug') =
   };
   store.profiles[key] = profile;
   store.profileVersions[key] = sortProfilesByVersion(
-    (store.profileVersions[key] || [current]).map((item) =>
-      item?.profileId === profile.profileId ||
-      getProfileVersion(item) === getProfileVersion(profile)
-        ? profile
-        : item
-    )
+    (store.profileVersions[key] || [current]).map((item) => item?.plugCycleId === profile.plugCycleId
+      ? { ...item, plugCycleStatus: 'CLOSED', plugClosedAt }
+      : item)
   );
   const event = recordHistory(store, {
     eventType: 'GOVERNANCE_PLUG_CYCLE_CLOSED',
@@ -598,22 +674,53 @@ export const getGovernanceProfile = (cpsId) => {
   const key = normalizeCpsKey(cpsId);
   const store = readStore();
   const history = store.profileVersions[key] || [];
-  const activeProfile = history.filter((item) => item?.plugCycleStatus === 'ACTIVE').at(-1) || null;
+  const effective = store.profiles[key];
+  const activeProfile = effective?.plugCycleStatus === 'ACTIVE'
+    ? effective
+    : history.filter((item) => item?.plugCycleStatus === 'ACTIVE' && item?.revisionType !== 'POLICY_REVISION').at(-1) || null;
+  const pendingRevision = history.filter((item) => item?.revisionType === 'POLICY_REVISION' &&
+    item?.status === GOVERNANCE_STATUS.PENDING_APPROVAL && item?.plugCycleId === activeProfile?.plugCycleId).at(-1) || null;
   return {
     ...buildGovernanceProfileResponse(activeProfile, history),
     activeProfile,
     profile: activeProfile,
     governanceStatus: activeProfile?.status || GOVERNANCE_STATUS.NOT_DEFINED,
+    pendingRevision,
   };
 };
 
 export const getActiveGovernanceProfile = (cpsId) => {
   const key = normalizeCpsKey(cpsId);
   const store = readStore();
-  return (store.profileVersions[key] || [])
-    .filter((profile) => profile?.plugCycleStatus === 'ACTIVE')
-    .at(-1) || null;
+  const effective = store.profiles[key];
+  if (effective?.plugCycleStatus === 'ACTIVE') return effective;
+  return (store.profileVersions[key] || []).filter((profile) =>
+    profile?.plugCycleStatus === 'ACTIVE' && profile?.revisionType !== 'POLICY_REVISION'
+  ).at(-1) || null;
 };
+
+function resolveEditableProfile(store, key, expected) {
+  const active = store.profiles[key] || null;
+  if (!active) return { active, target: null, isRevision: false };
+  const profileId = expected?.profileId;
+  const target = !profileId || profileId === active.profileId
+    ? active
+    : (store.profileVersions[key] || []).find((item) => item?.profileId === profileId &&
+      item?.revisionType === 'POLICY_REVISION' && item?.status === GOVERNANCE_STATUS.PENDING_APPROVAL) || null;
+  const hasExpectedIdentity = Boolean(profileId || expected?.plugCycleId || expected?.plugEventId);
+  if (!target || target.plugCycleStatus !== 'ACTIVE' || target.plugCycleId !== active.plugCycleId ||
+      target.plugEventId !== active.plugEventId || (hasExpectedIdentity &&
+        (profileId !== target.profileId || expected?.plugCycleId !== target.plugCycleId ||
+          expected?.plugEventId !== target.plugEventId))) {
+    assertExpectedActiveProfile(active, expected);
+    const error = new Error('Governance revision does not belong to the current active Plug cycle.');
+    error.status = 409;
+    error.details = { code: 'GOVERNANCE_REVISION_CYCLE_MISMATCH', profileId: profileId || null };
+    throw error;
+  }
+  if (target.profileId !== profileId) assertExpectedActiveProfile(target, expected);
+  return { active, target, isRevision: target.revisionType === 'POLICY_REVISION' };
+}
 
 export const updateGovernanceProfile = (
   cpsId,
@@ -630,7 +737,7 @@ export const updateGovernanceProfile = (
 
   const editablePolicies = normalizeEditableGovernancePolicies(policies);
   const store = readStore();
-  const current = store.profiles[key] || null;
+  const { active, target: current, isRevision } = resolveEditableProfile(store, key, expected);
 
   if (!current) {
     const error = new Error('Governance Profile not found.');
@@ -638,8 +745,6 @@ export const updateGovernanceProfile = (
     error.details = { code: 'GOVERNANCE_PROFILE_NOT_FOUND' };
     throw error;
   }
-
-  assertExpectedActiveProfile(current, expected);
 
   if (normalizeGovernanceStatus(current.status) !== GOVERNANCE_STATUS.PENDING_APPROVAL) {
     const error = new Error('Governance Profile is not editable.');
@@ -654,9 +759,9 @@ export const updateGovernanceProfile = (
   const existingActions = Array.isArray(current?.policies?.governableActions)
     ? current.policies.governableActions
     : [];
-  const updatesByAction = new Map(editablePolicies.map((item) => [item.action, item]));
+  const updatesByAction = new Map(editablePolicies.actions.map((item) => [item.action, item]));
 
-  editablePolicies.forEach((item) => {
+  editablePolicies.actions.forEach((item) => {
     const exists = existingActions.some(
       (policy) => String(policy?.action || '').trim().toUpperCase() === item.action
     );
@@ -676,7 +781,7 @@ export const updateGovernanceProfile = (
     updatedBy,
     policies: {
       ...(current.policies || {}),
-      governableActions: existingActions.map((policy) => {
+      ...(editablePolicies.hasActions ? { governableActions: existingActions.map((policy) => {
         const action = String(policy?.action || '').trim().toUpperCase();
         const update = updatesByAction.get(action);
         if (!update) return policy;
@@ -686,22 +791,22 @@ export const updateGovernanceProfile = (
           humanApprovalLimit: update.humanApprovalLimit,
           decisions: buildLimitDecisions(update.autonomousLimit, update.humanApprovalLimit),
         };
-      }),
+      }) } : {}),
+      ...(editablePolicies.hasRecommendation ? { recommendation: editablePolicies.recommendation } : {}),
     },
   };
 
-  store.profiles[key] = profile;
+  if (!isRevision) store.profiles[key] = profile;
   store.profileVersions[key] = sortProfilesByVersion(
     (store.profileVersions[key] || [current]).map((item) =>
-      item?.profileId === profile.profileId ||
-      getProfileVersion(item) === getProfileVersion(profile)
+      item?.profileId === profile.profileId
         ? profile
         : item
     )
   );
 
   recordHistory(store, {
-    eventType: 'GOVERNANCE_PROFILE_UPDATED',
+    eventType: isRevision ? 'GOVERNANCE_POLICY_REVISION_UPDATED' : 'GOVERNANCE_PROFILE_UPDATED',
     cpsId: key,
     profileId: profile.profileId,
     profileVersion: profile.profileVersion,
@@ -713,7 +818,7 @@ export const updateGovernanceProfile = (
   });
 
   writeStore(store);
-  return { profile, governanceStatus: profile.status };
+  return { profile, activeProfile: store.profiles[key], governanceStatus: profile.status };
 };
 
 function assertExpectedActiveProfile(current, expected = {}) {
@@ -737,14 +842,15 @@ function assertExpectedActiveProfile(current, expected = {}) {
 export const approveGovernanceProfile = async (cpsId, approvedBy = 'human-operator', expected = {}) => {
   const key = normalizeCpsKey(cpsId);
   const store = readStore();
-  const current = store.profiles[key] || null;
-  if (!current) {
+  const effective = store.profiles[key] || null;
+  if (!effective) {
     const error = new Error('Governance Profile not found. Complete Plug first.');
     error.status = 409;
     error.details = { code: 'GOVERNANCE_PROFILE_REQUIRED', cpsId: key };
     throw error;
   }
-  assertExpectedActiveProfile(current, expected);
+  const { active, target: current, isRevision } = resolveEditableProfile(store, key, expected);
+  if (!active || active.plugCycleStatus !== 'ACTIVE') assertExpectedActiveProfile(active, expected);
   if (normalizeGovernanceStatus(current.status) !== GOVERNANCE_STATUS.PENDING_APPROVAL) {
     const error = new Error('Only the pending profile for the active Plug cycle can be approved.');
     error.status = 409;
@@ -763,14 +869,13 @@ export const approveGovernanceProfile = async (cpsId, approvedBy = 'human-operat
   store.profiles[key] = profile;
   store.profileVersions[key] = sortProfilesByVersion(
     (store.profileVersions[key] || [current]).map((item) =>
-      item?.profileId === profile.profileId ||
-      getProfileVersion(item) === getProfileVersion(profile)
+      item?.profileId === profile.profileId
         ? profile
         : item
     )
   );
   const event = recordHistory(store, {
-    eventType: 'GOVERNANCE_PROFILE_APPROVED',
+    eventType: isRevision ? 'GOVERNANCE_POLICY_REVISION_APPROVED' : 'GOVERNANCE_PROFILE_APPROVED',
     cpsId: key,
     profileId: profile.profileId,
     profileVersion: profile.profileVersion,
@@ -801,20 +906,21 @@ export const approveGovernanceProfile = async (cpsId, approvedBy = 'human-operat
   }
   writeStore(store);
   const hcmPersistence = await deliverHcmGovernanceEvent(store, hcmQueued);
-  return { profile, governanceStatus: profile.status, ppuEvent, ppuOutbox, hcmPersistence };
+  return { profile, activeProfile: profile, governanceStatus: profile.status, ppuEvent, ppuOutbox, hcmPersistence };
 };
 
 export const rejectGovernanceProfile = async (cpsId, rejectedBy = 'human-operator', expected = {}) => {
   const key = normalizeCpsKey(cpsId);
   const store = readStore();
-  const current = store.profiles[key] || null;
-  if (!current) {
+  const effective = store.profiles[key] || null;
+  if (!effective) {
     const error = new Error('Governance Profile not found. Complete Plug first.');
     error.status = 409;
     error.details = { code: 'GOVERNANCE_PROFILE_REQUIRED', cpsId: key };
     throw error;
   }
-  assertExpectedActiveProfile(current, expected);
+  const { active, target: current, isRevision } = resolveEditableProfile(store, key, expected);
+  if (!active || active.plugCycleStatus !== 'ACTIVE') assertExpectedActiveProfile(active, expected);
   if (normalizeGovernanceStatus(current.status) !== GOVERNANCE_STATUS.PENDING_APPROVAL) {
     const error = new Error('Only the pending profile for the active Plug cycle can be rejected.');
     error.status = 409;
@@ -833,17 +939,16 @@ export const rejectGovernanceProfile = async (cpsId, rejectedBy = 'human-operato
     rejectedAt: nowIso(),
     rejectedBy,
   };
-  store.profiles[key] = profile;
+  if (!isRevision) store.profiles[key] = profile;
   store.profileVersions[key] = sortProfilesByVersion(
     (store.profileVersions[key] || [current]).map((item) =>
-      item?.profileId === profile.profileId ||
-      getProfileVersion(item) === getProfileVersion(profile)
+      item?.profileId === profile.profileId
         ? profile
         : item
     )
   );
   const event = recordHistory(store, {
-    eventType: 'GOVERNANCE_PROFILE_REJECTED',
+    eventType: isRevision ? 'GOVERNANCE_POLICY_REVISION_REJECTED' : 'GOVERNANCE_PROFILE_REJECTED',
     cpsId: key,
     profileId: profile.profileId,
     profileVersion: profile.profileVersion,
@@ -874,7 +979,7 @@ export const rejectGovernanceProfile = async (cpsId, rejectedBy = 'human-operato
   }
   writeStore(store);
   const hcmPersistence = await deliverHcmGovernanceEvent(store, hcmQueued);
-  return { profile, governanceStatus: profile.status, ppuEvent, ppuOutbox, hcmPersistence };
+  return { profile, activeProfile: store.profiles[key], governanceStatus: profile.status, ppuEvent, ppuOutbox, hcmPersistence };
 };
 
 export const checkGovernance = async (request = {}) => {

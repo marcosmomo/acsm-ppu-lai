@@ -50,9 +50,18 @@ const inMemoryStore = { episodes: [], events: [], decisions: [], effectiveness: 
 const HCM_READ_CACHE_KEY = '__acsmHcmReadCache';
 const ownedWriterLeases = new Map();
 const mongoHcmContext = new AsyncLocalStorage();
+const repositoryPathContext = new AsyncLocalStorage();
 
 const dataFilePath = () =>
-  process.env.HCM_STORE_PATH || path.join(process.cwd(), 'data', 'hcm-store.json');
+  repositoryPathContext.getStore() || process.env.HCM_STORE_PATH || path.join(process.cwd(), 'data', 'hcm-store.json');
+
+/** Reuse the HCM repository implementation with an explicitly isolated store. */
+export const runWithHcmRepositoryPath = (repositoryPath, operation) => {
+  if (!path.isAbsolute(repositoryPath) || typeof operation !== 'function') {
+    throw new Error('HCM_REPOSITORY_SCOPE_INVALID');
+  }
+  return repositoryPathContext.run(repositoryPath, operation);
+};
 
 export const getHcmRepositoryDiagnostics = () => {
   const file = dataFilePath();
@@ -525,6 +534,12 @@ export const openEpisode = (payload = {}, options = {}) => {
     throw error;
   }
 
+  const requestedEpisodeId = safeText(payload.episodeId);
+  const existingById = requestedEpisodeId
+    ? store.episodes.find((episode) => episode.episodeId === requestedEpisodeId)
+    : null;
+  if (existingById) return { episode: getCompleteEpisode(store, existingById.episodeId), reused: true };
+
   const existing = store.episodes.find(
     (episode) => episode.status === 'open' && episode.targetCps === inferred.targetCps && episode.trigger === inferred.trigger
   );
@@ -547,9 +562,9 @@ export const openEpisode = (payload = {}, options = {}) => {
   }
 
   const episode = {
-    episodeId: makeId('hcm_episode'),
+    episodeId: requestedEpisodeId || makeId('hcm_episode'),
     status: 'open',
-    startedAt: nowIso(),
+    startedAt: safeText(payload.startedAt || payload.timestamp, nowIso()),
     closedAt: null,
     trigger: inferred.trigger,
     triggerReasons: inferred.triggerReasons,
@@ -561,6 +576,9 @@ export const openEpisode = (payload = {}, options = {}) => {
     targetOEE: inferred.targetOEE,
     risk: inferred.risk,
     recommendation: safeText(inferred.recommendation),
+    displayName: safeText(payload.displayName),
+    modality: safeText(payload.modality),
+    knowledgeOrigin: safeText(payload.knowledgeOrigin),
     ...(toObject(payload.health).value !== undefined || toObject(payload.health).state !== undefined
       ? { health: clone(payload.health) }
       : {}),
@@ -570,6 +588,34 @@ export const openEpisode = (payload = {}, options = {}) => {
   store.episodes.push(episode);
   writeStore(store);
   return { episode: getCompleteEpisode(store, episode.episodeId), reused: false };
+};
+
+export const finalizeEpisodeWithoutEffectiveness = (episodeId, payload = {}) => {
+  const store = readStore();
+  const id = safeText(episodeId);
+  const episode = store.episodes.find((item) => item.episodeId === id);
+  if (!episode) {
+    const error = new Error('HCM episode not found.');
+    error.status = 404;
+    throw error;
+  }
+  if (store.effectiveness.some((item) => item.episodeId === id)) {
+    const error = new Error('An episode with effectiveness cannot be finalized as not evaluated.');
+    error.status = 409;
+    throw error;
+  }
+  const closedAt = safeText(payload.closedAt || payload.timestamp, episode.startedAt);
+  const updated = {
+    ...episode,
+    status: 'closed',
+    closedAt,
+    authorizationStatus: safeText(payload.authorizationStatus, 'NOT_AUTHORIZED'),
+    executionStatus: safeText(payload.executionStatus, 'NOT_EXECUTED'),
+    effectivenessStatus: safeText(payload.effectivenessStatus, 'NOT_EVALUATED'),
+  };
+  store.episodes = store.episodes.map((item) => item.episodeId === id ? updated : item);
+  writeStore(store);
+  return { episode: getCompleteEpisode(store, id), reused: episode.status === 'closed' };
 };
 
 export const registerEvent = (payload = {}, options = {}) => {
@@ -1138,4 +1184,5 @@ export const cognitiveEpisodicMemoryService = {
   getEpisode,
   listEffectiveness,
   retrieveLevel1Experiences,
+  finalizeEpisodeWithoutEffectiveness,
 };

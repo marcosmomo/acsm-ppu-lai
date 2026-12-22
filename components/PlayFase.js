@@ -22,10 +22,9 @@ import {
 } from '../lib/acsm/cpsTelemetry.mjs';
 import { deriveCpsLai3PhysicalOperationMode } from '../lib/acsm/cpsLai3OperationMode.mjs';
 import { isValidatedPhysicalOperationMode } from '../lib/acsm/cpsOperationMode.mjs';
-import {
-  CPS_SYNTHETIC_MAX_AGE_MS,
-  formatSyntheticPercent,
-} from '../lib/acsm/cpsLai3SyntheticIndicators.mjs';
+import { getPhysicalContractState } from '../lib/acsm/physicalIndicatorContracts.mjs';
+import { extractAasFunctionalities } from '../lib/acsm/aasFunctionality.mjs';
+import { extractAasAssetDescription } from '../lib/acsm/aasAssetDescription.mjs';
 import GovernanceApproval from './GovernanceApproval';
 import HCMOperationalControls from './HCMOperationalControls';
 import CpsServicesCatalog from './CpsServicesCatalog';
@@ -144,9 +143,6 @@ const formatPercent = (value) => {
   if (!Number.isFinite(n)) return '—';
   return `${(n * 100).toFixed(1)}%`;
 };
-
-const formatSyntheticRatioForBadge = (value) =>
-  typeof value === 'number' && Number.isFinite(value) ? value / 100 : null;
 
 const humanizeOeeLabel = (value) => {
   if (value === null || value === undefined || value === '') return '\u2014';
@@ -385,6 +381,72 @@ const formatDateTime = (value) => {
   }
 };
 
+const formatPhysicalDetailsDateTime = (value) => {
+  if (!value) return '—';
+  const date = new Date(value);
+  return Number.isNaN(date.getTime())
+    ? '—'
+    : new Intl.DateTimeFormat('en-US', { dateStyle: 'medium', timeStyle: 'medium' }).format(date);
+};
+
+const AAS_PLACEHOLDER_VALUE = /^(?:field[ _-]*confirmation[ _-]*required|not[ _-]*defined|not[ _-]*available|unknown|n\/?a|tbd|null|unbound|-+)$/i;
+
+const aasLocalizedValue = (value) => {
+  if (Array.isArray(value)) {
+    const selected = value.find((item) => ['en', 'en-us'].includes(String(item?.language || '').toLowerCase())) || value[0];
+    return String(selected?.text ?? selected?.value ?? '').trim();
+  }
+  return String(value ?? '').trim();
+};
+
+const aasDisplayLabel = (value) => String(value || '')
+  .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
+  .replace(/[_-]+/g, ' ')
+  .trim();
+
+const extractAasTechnicalCharacteristics = (document, { cpsId, assetName, description } = {}) => {
+  const submodels = (Array.isArray(document?.submodels) ? document.submodels : [])
+    .filter((item) => ['DigitalNameplate', 'TechnicalData'].includes(item?.idShort));
+  const omittedValues = new Set([cpsId, assetName, description].map((value) => String(value || '').trim().toLowerCase()).filter(Boolean));
+  const characteristics = [];
+  const collect = (elements, sourceSubmodel) => {
+    for (const element of Array.isArray(elements) ? elements : []) {
+      if (element?.modelType === 'SubmodelElementCollection') {
+        collect(element.value, sourceSubmodel);
+        continue;
+      }
+      if (!['Property', 'MultiLanguageProperty', 'Range'].includes(element?.modelType)) continue;
+      const evidenceStatus = element?.qualifiers?.find((item) => /evidencestatus/i.test(String(item?.type || '')))?.value;
+      if (evidenceStatus && !/(confirmed|validated)/i.test(String(evidenceStatus))) continue;
+      const value = aasLocalizedValue(element?.value);
+      if (!value || AAS_PLACEHOLDER_VALUE.test(value) || omittedValues.has(value.toLowerCase())) continue;
+      if (characteristics.some((item) => item.value.toLowerCase() === value.toLowerCase())) continue;
+      const label = aasLocalizedValue(element?.displayName) || aasDisplayLabel(element?.idShort);
+      if (!label || AAS_PLACEHOLDER_VALUE.test(label)) continue;
+      const unit = String(element?.unit || element?.unitId?.value || '').trim();
+      const detail = aasLocalizedValue(element?.description);
+      characteristics.push({
+        key: `${sourceSubmodel}:${element.idShort}`,
+        label,
+        value,
+        unit,
+        detail: detail && !AAS_PLACEHOLDER_VALUE.test(detail) ? detail : '',
+        sourceSubmodel,
+      });
+    }
+  };
+  submodels.forEach((submodel) => collect(submodel.submodelElements, submodel.idShort));
+  return characteristics;
+};
+
+const getAasCpsId = (document) => {
+  const shell = document?.assetAdministrationShells?.[0];
+  const specificIds = shell?.assetInformation?.specificAssetIds || [];
+  const cpsId = specificIds.find((item) => String(item?.name || '').toLowerCase() === 'cpsid')?.value;
+  const runtimeId = specificIds.find((item) => String(item?.name || '').toLowerCase() === 'runtimeid')?.value;
+  return normalizeCpsId(cpsId || runtimeId || shell?.idShort || '');
+};
+
 const getLifecyclePhase = (cps) =>
   String(
     cps?.lifecyclePhase ??
@@ -421,6 +483,11 @@ const PlayFase = () => {
   const [modalOperationDesc, setModalOperationDesc] = useState('');
   const [modalStatus, setModalStatus] = useState(null);
   const [modalLastUpdate, setModalLastUpdate] = useState(null);
+  const [modalPhysicalCps, setModalPhysicalCps] = useState(null);
+  const [modalPhysicalCommunication, setModalPhysicalCommunication] = useState(null);
+  const [modalPhysicalOperationStatus, setModalPhysicalOperationStatus] = useState(null);
+  const [modalAasDocument, setModalAasDocument] = useState(null);
+  const [modalAasState, setModalAasState] = useState('idle');
   const [playApiState, setPlayApiState] = useState(null);
   const [playApiModalOpen, setPlayApiModalOpen] = useState(false);
   const [playApiInspection, setPlayApiInspection] = useState({
@@ -455,6 +522,33 @@ const PlayFase = () => {
     telemetryModalEntry,
     telemetryCommunication?.[telemetryModalCpsId] === true
   );
+
+  useEffect(() => {
+    if (!modalPhysicalCps) {
+      setModalAasDocument(null);
+      setModalAasState('idle');
+      return undefined;
+    }
+    const controller = new AbortController();
+    const targetId = normalizeCpsId(modalPhysicalCps?.id || modalPhysicalCps?.cpsId || modalPhysicalCps?.topic);
+    setModalAasDocument(null);
+    setModalAasState('loading');
+    fetch(`/api/cps?${new URLSearchParams({ acsmId: acsmConfig?.id || 'acsm1' })}`, {
+      cache: 'no-store',
+      signal: controller.signal,
+    })
+      .then((response) => response.ok ? response.json() : Promise.reject(new Error(`HTTP ${response.status}`)))
+      .then((result) => {
+        const document = (Array.isArray(result?.cps) ? result.cps : [])
+          .find((item) => getAasCpsId(item) === targetId) || null;
+        setModalAasDocument(document);
+        setModalAasState(document ? 'ready' : 'unavailable');
+      })
+      .catch((error) => {
+        if (error?.name !== 'AbortError') setModalAasState('unavailable');
+      });
+    return () => controller.abort();
+  }, [acsmConfig?.id, modalPhysicalCps]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -544,7 +638,11 @@ const PlayFase = () => {
     };
   }, [activeCpsCount, globalOee.label, stableSystemAnalytics, systemAnalytics]);
 
-  const openStatusDetails = (cps, feat) => {
+  const openStatusDetails = (cps, feat, physicalCommunication = null, physicalOperationStatus = null) => {
+    const cpsId = normalizeCpsId(cps?.id || cps?.cpsId || cps?.topic);
+    setModalPhysicalCps(['cpslai1', 'cpslai2', 'cpslai3'].includes(cpsId) ? cps : null);
+    setModalPhysicalCommunication(physicalCommunication);
+    setModalPhysicalOperationStatus(physicalOperationStatus);
     setModalCpsName(cps.nome);
     setModalOperationKey(feat?.key || '');
     setModalOperationName(feat?.nome || feat?.key || '');
@@ -562,6 +660,9 @@ const PlayFase = () => {
     setModalOperationDesc('');
     setModalStatus(null);
     setModalLastUpdate(null);
+    setModalPhysicalCps(null);
+    setModalPhysicalCommunication(null);
+    setModalPhysicalOperationStatus(null);
   };
 
   const closeTelemetryModal = () => setTelemetryModalCps(null);
@@ -624,7 +725,7 @@ const PlayFase = () => {
     setUnplugSuccess('');
     setUnpluggingCpsId(cps?.id || null);
     try {
-      const ok = await unplugCPS(cps?.id || cps?.cpsId);
+      const ok = await unplugCPS(cps?.id || cps?.cpsId, cps?.governanceProfile || null);
       if (!ok) throw new Error('ACSM did not complete the Unplug transition.');
       setUnplugSuccess(`${cps?.nome || cps?.id} was unplugged in the ACSM.`);
     } catch (e) {
@@ -742,7 +843,17 @@ const PlayFase = () => {
 
         <ul className="cps-list-play">
           {visibleCPS.length > 0 ? (
-            visibleCPS.map((cps) => {
+            [...visibleCPS].sort((a, b) => {
+              const order = ['cpslai1', 'cpslai2', 'cpslai3'];
+              const getRank = (cps) => {
+                const id = normalizeCpsId(
+                  cps?.id || cps?.cpsId || cps?.topic
+                );
+                const index = order.indexOf(id);
+                return index === -1 ? order.length : index;
+              };
+              return getRank(a) - getRank(b);
+            }).map((cps) => {
               const features = Array.isArray(cps.funcionalidades) ? cps.funcionalidades : [];
 
               const usesLocalTelemetryModal = shouldUseLocalTelemetryModal(cps);
@@ -751,9 +862,42 @@ const PlayFase = () => {
               const operationalAnalytics = cpsAnalytics?.[normalizedCpsId] || null;
               const isCpsLai2 = normalizedCpsId === 'cpslai2';
               const isCpsLai3 = normalizedCpsId === 'cpslai3';
+              const isCpsLai1 = normalizedCpsId === 'cpslai1';
+              const isPhysicalCps = isCpsLai1 || isCpsLai2 || isCpsLai3;
               const usesSyntheticIndicators = isCpsLai2 || isCpsLai3;
-              const physicalTelemetryConnected =
-                telemetryCommunication?.[normalizedCpsId] === true;
+              const physicalMonitoring = usesSyntheticIndicators ? cps?.physicalMonitoring || {} : {};
+              const physicalData = physicalMonitoring?.data || null;
+              const physicalOeeEnvelope = physicalMonitoring?.oee || null;
+              const physicalOee =
+                physicalOeeEnvelope?.operationalOee?.calculationType ===
+                  'OPERATIONAL_OEE_PROXY'
+                  ? physicalOeeEnvelope.operationalOee
+                  : null;
+
+              const physicalHealthEnvelope = physicalMonitoring?.health || null;
+              const physicalHealth =
+                physicalHealthEnvelope?.healthType ===
+                  'QUALIFIED_PHYSICAL_OPERATIONAL_HEALTH' &&
+                physicalHealthEnvelope?.method ===
+                  'UNWEIGHTED_QUALIFIED_PHYSICAL_CRITERIA_RATIO_V1'
+                  ? physicalHealthEnvelope
+                  : null;
+              const physicalUiState = usesSyntheticIndicators ? getPhysicalContractState(physicalMonitoring) : null;
+              const physicalTelemetryConnected = usesSyntheticIndicators &&
+                physicalUiState?.fresh === true && physicalMonitoring?.fresh !== false;
+              const physicalAcquisitionCurrent =
+                physicalTelemetryConnected &&
+                physicalUiState?.acquisitionState === 'GOOD';
+
+              const physicalHealthCurrent =
+                physicalAcquisitionCurrent &&
+                physicalUiState?.contractFreshness?.health?.fresh === true &&
+                physicalHealth?.validity?.evidenceCurrent === true;
+
+              const physicalOeeCurrent =
+                physicalAcquisitionCurrent &&
+                physicalUiState?.contractFreshness?.oee?.fresh === true &&
+                physicalOee?.validity?.evidenceCurrent === true;
               const localPhysicalModeEvidence = usesLocalTelemetryModal
                 ? telemetryData?.[normalizedCpsId]
                 : null;
@@ -765,16 +909,33 @@ const PlayFase = () => {
                     communication: { dataFresh: physicalTelemetryConnected },
                   })
                 : null;
-              const operationModeText = usesLocalTelemetryModal
-                ? getCpsLai2PhysicalOperationMode(
+              const physicalModeStatus = physicalMonitoring?.status;
+              const canonicalPhysicalMode = String(
+                physicalModeStatus?.operationMode || 'UNKNOWN'
+              ).trim().toUpperCase();
+
+              const canonicalPhysicalModeValid =
+                physicalAcquisitionCurrent &&
+                physicalUiState?.contractFreshness?.status?.fresh === true &&
+                physicalModeStatus?.operationalStateEvidence?.communicationState === 'CONNECTED' &&
+                physicalModeStatus?.operationalStateEvidence?.acquisitionState === 'GOOD' &&
+                isValidatedPhysicalOperationMode(canonicalPhysicalMode);
+
+              const operationModeText = usesSyntheticIndicators
+                ? (canonicalPhysicalModeValid ? canonicalPhysicalMode : 'UNKNOWN')
+                : usesLocalTelemetryModal
+                ? localPhysicalModeEvidence
+                  ? getCpsLai2PhysicalOperationMode(
                     telemetryData?.[normalizedCpsId],
                     physicalTelemetryConnected
                   )
+                  : 'UNKNOWN'
                 : isCpsLai3
-                  ? cpsLai3Mode?.operationMode || 'INIT'
+                  ? cpsLai3Mode?.valid === true ? cpsLai3Mode.operationMode : 'UNKNOWN'
                   : humanizeOperationMode(cps?.operationalData?.operationMode);
               const canonicalOperationalState =
                 getCanonicalOperationalState?.(cps) || cps.globalState?.state || cps.status || null;
+              const ppuLifecycleState = getLifecyclePhase(cps) || 'NOT_AVAILABLE';
               const normalizedCpsStatus = String(canonicalOperationalState || '').toLowerCase().trim();
 
               const isStopped = ['parado', 'stopped', 'stop', 'paused'].includes(normalizedCpsStatus);
@@ -797,84 +958,84 @@ const PlayFase = () => {
                       }
                     : undefined
               );
-              const globalStateText = getOperationalStatePresentation(globalStateValue).label;
-              const globalStateBadgeCls = operationalStateBadgeClass(globalStateValue);
-              const globalStateWhen = formatDateTime(cps.globalState?.lastUpdate);
+              const globalStateText = usesSyntheticIndicators ? operationModeText : getOperationalStatePresentation(globalStateValue).label;
+              const globalStateBadgeCls = operationalStateBadgeClass(usesSyntheticIndicators ? operationModeText : globalStateValue);
+              const globalStateWhen = formatDateTime(usesSyntheticIndicators ? physicalModeStatus?.physicalEvidenceAt ?? null : cps.globalState?.lastUpdate);
 
-              const syntheticOeeRecord = usesSyntheticIndicators ? cps.syntheticOee : null;
-              const syntheticHealthRecord = usesSyntheticIndicators ? cps.syntheticHealth : null;
-              const syntheticOeeFresh = !!syntheticOeeRecord &&
-                Date.now() - syntheticOeeRecord.receivedAt <= CPS_SYNTHETIC_MAX_AGE_MS;
-              const syntheticHealthFresh = !!syntheticHealthRecord &&
-                Date.now() - syntheticHealthRecord.receivedAt <= CPS_SYNTHETIC_MAX_AGE_MS;
-              const syntheticOeePayload = syntheticOeeFresh ? syntheticOeeRecord.payload : null;
-              const syntheticHealthPayload = syntheticHealthFresh ? syntheticHealthRecord.payload : null;
-              const syntheticOeeComputed = syntheticOeePayload?.calculationState === 'SYNTHETIC';
-              const syntheticOeeHeld = syntheticOeePayload?.calculationState === 'HELD_LAST_VALUE';
-              const syntheticOeeAvailable = syntheticOeeComputed || syntheticOeeHeld;
-              const syntheticHealthComputed = syntheticHealthPayload?.calculationState === 'SYNTHETIC';
-              const syntheticHealthReason = syntheticHealthPayload?.reason ||
-                (!syntheticHealthFresh ? 'NO_CURRENT_SYNTHETIC_HEALTH_SAMPLE' : null);
-
-              const healthUsesSynthetic = usesSyntheticIndicators && syntheticHealthFresh;
-              const healthScore = healthUsesSynthetic
-                ? syntheticHealthComputed ? syntheticHealthPayload?.health?.current ?? syntheticHealthPayload?.health?.score ?? null : null
-                : cps.health?.score ?? null;
-              const healthLabel = healthUsesSynthetic
-                ? syntheticHealthComputed
-                  ? ({ SYNTHETIC_HEALTHY: 'healthy', SYNTHETIC_DEGRADED: 'warning', SYNTHETIC_CRITICAL: 'critical' }[syntheticHealthPayload?.health?.healthState] || null)
-                  : null
-                : cps.health?.label ?? null;
-              const cpsLai2TechnicalHealthLabel =
-                normalizedCpsId === 'cpslai2' &&
-                cps.health?.healthType === 'CPS_LAI_02_TECHNICAL_HEALTH'
-                  ? ({ DEGRADED: 'warning', COMMUNICATION_LOST: 'failure' }[healthLabel] ?? healthLabel)
-                  : healthLabel;
-              const cpsLai3TechnicalHealthLabel = healthLabel;
-              const cpsLai2HealthNotComputed =
-                normalizedCpsId === 'cpslai2' &&
-                cps.health?.healthType === 'CPS_LAI_02_TECHNICAL_HEALTH' &&
-                healthLabel === 'NOT_COMPUTED';
-              const syntheticHealthNotComputed = healthUsesSynthetic && !syntheticHealthComputed;
-              const cpsLai3HealthNotComputed = isCpsLai3 && !syntheticHealthComputed;
-              const healthNotComputed = syntheticHealthNotComputed ||
-                (!healthUsesSynthetic && (cpsLai2HealthNotComputed || cpsLai3HealthNotComputed));
-              const effectiveHealthLabel = healthUsesSynthetic
-                ? cpsLai3TechnicalHealthLabel
-                : cpsLai2TechnicalHealthLabel;
-              const healthText = cpsLai2HealthNotComputed
+              const hasQualifiedCpsLai1Health = isCpsLai1 &&
+                cps.health?.healthType === 'QUALIFIED_PHYSICAL_OPERATIONAL_HEALTH' &&
+                cps.health?.producerComponent === 'CPS_LAI_01_NODE_RED_ADAPTER' &&
+                cps.health?.source === 'LOCAL_REAL_TIME_OPC_UA_PHYSICAL_EVIDENCE' &&
+                cps.health?.method === 'UNWEIGHTED_QUALIFIED_PHYSICAL_CRITERIA_RATIO_V1';
+              const qualifiedHealthAvailable = hasQualifiedCpsLai1Health &&
+                cps.health?.score !== null && cps.health?.score !== undefined;
+              const physicalHealthScore = physicalHealthCurrent
+                ? physicalHealth?.health ?? physicalHealth?.score ?? physicalHealth?.current ?? null
+                : null;
+              const healthScore = isCpsLai1
+                ? qualifiedHealthAvailable ? cps.health.score : null
+                : usesSyntheticIndicators ? physicalHealthScore
+                  : isPhysicalCps ? null : cps.health?.score ?? null;
+              const healthLabel = isCpsLai1
+                ? qualifiedHealthAvailable ? cps.health?.label ?? null : null
+                : usesSyntheticIndicators
+                  ? physicalHealthCurrent
+                    ? physicalHealth?.healthState ?? physicalHealth?.evaluationState ?? null
+                    : physicalHealth?.healthState ? `LAST_KNOWN_${physicalHealth.healthState}` : 'UNAVAILABLE'
+                  : isPhysicalCps ? null : cps.health?.label ?? null;
+              const healthText = isCpsLai1 && !qualifiedHealthAvailable
                 ? 'Unavailable'
-                : syntheticHealthNotComputed || cpsLai3HealthNotComputed
-                  ? 'Unavailable'
-                  : humanizeHealthLabel(effectiveHealthLabel, healthScore);
-              const healthBadgeCls = healthNotComputed
-                ? 'feat-badge'
-                : mapHealthBadgeClass(effectiveHealthLabel, healthScore);
-              const healthIndicatorValue = healthUsesSynthetic
-                ? formatSyntheticPercent(healthScore)
-                : (healthScore ?? '—');
-              const healthWhen = formatDateTime(healthUsesSynthetic ? syntheticHealthRecord?.receivedAt : cps.health?.lastUpdate);
+                : usesSyntheticIndicators
+                  ? physicalHealthCurrent && physicalHealth?.healthState === 'INACTIVE_HOLD'
+                    ? 'INACTIVE_HOLD'
+                    : healthScore !== null ? humanizeHealthLabel(healthLabel, healthScore)
+                      : 'Unavailable'
+                  : isPhysicalCps && !isCpsLai1 ? 'Unavailable'
+                  : humanizeHealthLabel(healthLabel, healthScore);
+              const healthBadgeCls = isCpsLai1 && qualifiedHealthAvailable
+                ? mapHealthBadgeClass(healthLabel, healthScore)
+                : usesSyntheticIndicators && healthScore !== null
+                  ? mapHealthBadgeClass(healthLabel, healthScore)
+                  : isPhysicalCps
+                  ? 'feat-badge'
+                  : mapHealthBadgeClass(healthLabel, healthScore);
+              const healthIndicatorValue = healthScore ?? '—';
+              const healthWhen = formatDateTime(
+                isCpsLai1 && hasQualifiedCpsLai1Health
+                  ? cps.health?.lastUpdate
+                  : usesSyntheticIndicators ? physicalHealth?.lastValidAt ?? physicalHealth?.calculatedAt ?? null
+                    : isPhysicalCps ? null : cps.health?.lastUpdate
+              );
+              const communicationCurrent = usesSyntheticIndicators
+                ? physicalTelemetryConnected
+                : cps.health?.communication?.dataFresh === true;
 
               const oeeValue = usesSyntheticIndicators
-                ? syntheticOeeAvailable ? syntheticOeePayload?.oee?.current ?? null : null
+                ? (physicalOeeCurrent ? physicalOee?.oee?.current ?? null : null)
                 : cps.oee?.value ?? cps.oee?.current ?? operationalAnalytics?.oee?.oee ??
                   operationalAnalytics?.oee?.value ?? operationalAnalytics?.oee?.current ?? null;
               const oeeAvailability = usesSyntheticIndicators
-                ? syntheticOeeAvailable ? syntheticOeePayload?.oee?.availability ?? null : null
+                ? (physicalOeeCurrent ? physicalOee?.oee?.availability ?? null : null)
                 : cps.oee?.availability ?? operationalAnalytics?.oee?.availability ?? null;
               const oeePerformance = usesSyntheticIndicators
-                ? syntheticOeeAvailable ? syntheticOeePayload?.oee?.performance ?? null : null
+                ? (physicalOeeCurrent ? physicalOee?.oee?.performance ?? null : null)
                 : cps.oee?.performance ?? operationalAnalytics?.oee?.performance ?? null;
               const oeeQuality = usesSyntheticIndicators
-                ? syntheticOeeAvailable ? syntheticOeePayload?.oee?.quality ?? null : null
+                ? (physicalOeeCurrent ? physicalOee?.oee?.quality ?? null : null)
                 : cps.oee?.quality ?? operationalAnalytics?.oee?.quality ?? null;
-              const oeeText = humanizeOeeLabel(usesSyntheticIndicators ? formatSyntheticRatioForBadge(oeeValue) : oeeValue);
-              const oeeBadgeCls = mapOeeBadgeClass(usesSyntheticIndicators ? formatSyntheticRatioForBadge(oeeValue) : oeeValue);
+              const oeeText = usesSyntheticIndicators
+                ? !physicalTelemetryConnected
+                  ? 'COMMUNICATION_UNAVAILABLE'
+                  : !physicalAcquisitionCurrent
+                    ? 'INSUFFICIENT_ACQUISITION'
+                    : physicalOeeCurrent
+                      ? physicalOee?.calculationState || 'NOT_AVAILABLE'
+                      : 'NOT_AVAILABLE'
+                : humanizeOeeLabel(oeeValue);
+              const oeeBadgeCls = mapOeeBadgeClass(oeeValue);
               const oeeWhen = formatDateTime(usesSyntheticIndicators
-                ? syntheticOeePayload?.calculatedAt || syntheticOeeRecord?.receivedAt
+                ? physicalOee?.validity?.calculatedAt ?? null
                 : cps.oee?.lastUpdate || operationalAnalytics?.timestamp || operationalAnalytics?.ts);
-              const isCpsLai1 = [cps?.id, cps?.cpsId, cps?.topic, cps?.baseTopic]
-                .some((candidate) => normalizeCpsId(candidate) === 'cpslai1');
               const cardTitle = formatCpsCardTitle({ cpsId: normalizedCpsId, name: cps.nome });
               return (
                 <li
@@ -887,11 +1048,13 @@ const PlayFase = () => {
                       <span className="cps-name">{cardTitle}</span>
                     </div>
 
-                    <div className="play-cps-header-statuses">
-                      <span className={`play-cps-state ${globalStateBadgeCls}`}>{globalStateText}</span>
-                    </div>
+                    {!isPhysicalCps && (
+                      <div className="play-cps-header-statuses">
+                        <span className={`play-cps-state ${globalStateBadgeCls}`}>{globalStateText}</span>
+                      </div>
+                    )}
 
-                    <div className="action-buttons play-primary-actions" aria-label={`Primary actions for ${cps.nome}`}>
+                    <div className="action-buttons play-primary-actions" aria-label={`Primary actions for ${cps.nome}`} style={isPhysicalCps ? { display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))' } : undefined}>
                       <Link
                         href={analyticsHref}
                         className="restart-btn play-primary-action play-card-action-type"
@@ -916,11 +1079,44 @@ const PlayFase = () => {
                         CPS Services
                       </button>
 
+                      {isPhysicalCps && (features.length > 0 ? features.map((feat) => (
+                        <button
+                          key={`details-${feat.key}`}
+                          type="button"
+                          className="restart-btn play-primary-action play-card-action-type"
+                          title="Explain what this status means"
+                          onClick={() => openStatusDetails(cps, feat, telemetryCommunication?.[normalizedCpsId] ?? null, operationModeText)}
+                        >
+                          Details
+                        </button>
+                      )) : (
+                        <button
+                          type="button"
+                          className="restart-btn play-primary-action play-card-action-type"
+                          title="Explain current CPS status"
+                          onClick={() => openStatusDetails(cps, {
+                            key: 'global_operation',
+                            nome: cps?.nome || 'Primary Operation',
+                            descricao: cps?.descricao || 'Primary CPS operation derived from global state, health, and OEE.',
+                            statusAtual: globalStateValue || cps?.status || null,
+                            lastUpdate: cps?.globalState?.lastUpdate || cps?.oee?.lastUpdate || cps?.health?.lastUpdate || null,
+                          }, telemetryCommunication?.[normalizedCpsId] ?? null, operationModeText)}
+                        >
+                          Details
+                        </button>
+                      ))}
+
                       <button
                         className="restart-btn play-primary-action play-primary-action-unplug ppu-action-button ppu-action-unplug play-card-action-type"
-                        title={isStopped ? 'Remove CPS from Play Phase' : 'Unplug is available only while the CPS is stopped'}
-                        onClick={() => handleExit(cps)}
-                        disabled={!isStopped || unpluggingCpsId === cps?.id}
+                        style={isPhysicalCps ? { gridColumn: '1 / -1' } : undefined}
+                        title={isPhysicalCps ? 'Request logical Unplug with operator confirmation' : isStopped ? 'Remove CPS from Play Phase' : 'Unplug is available only while the CPS is stopped'}
+                        onClick={() => {
+                          if (isPhysicalCps && !window.confirm(
+                            'Confirm that the physical station is in a safe condition for removal from ACSM management. This logical Unplug does not stop the physical station. Continue?'
+                          )) return;
+                          handleExit(cps);
+                        }}
+                        disabled={(!isPhysicalCps && !isStopped) || unpluggingCpsId === cps?.id}
                       >
                         {unpluggingCpsId === cps?.id ? 'Unplugging…' : 'Unplug'}
                       </button>
@@ -929,25 +1125,28 @@ const PlayFase = () => {
 
                   <section className="play-operational-monitoring" aria-label={`Operational monitoring for ${cps.nome}`}>
                     <h4>Operational monitoring</h4>
+
                   </section>
 
-                  <div className="single-feature-card play-cps-indicator play-cps-state-indicator" style={{ marginBottom: 12 }}>
-                    <div className="single-feature-row" style={{ marginBottom: 0 }}>
-                      <div className="single-feature-title">
-                        Operational State: <strong className="operational-state-value">{globalStateText}</strong>
-                      </div>
+                  {!isPhysicalCps && (
+                    <div className="single-feature-card play-cps-indicator play-cps-state-indicator" style={{ marginBottom: 12 }}>
+                      <div className="single-feature-row" style={{ marginBottom: 0 }}>
+                        <div className="single-feature-title">
+                          Operational State: <strong className="operational-state-value">{globalStateText}</strong>
+                        </div>
 
-                      <div className="single-feature-status">
-                        <span className={globalStateBadgeCls}>{globalStateText}</span>
-                      </div>
+                        <div className="single-feature-status">
+                          <span className={globalStateBadgeCls}>{globalStateText}</span>
+                        </div>
 
-                      <div className="single-feature-meta">
-                        <div className="single-feature-time">
-                          Last state update: <span>{globalStateWhen}</span>
+                        <div className="single-feature-meta">
+                          <div className="single-feature-time">
+                            Last state update: <span>{globalStateWhen}</span>
+                          </div>
                         </div>
                       </div>
                     </div>
-                  </div>
+                  )}
 
                   {(isCpsLai1 || usesLocalTelemetryModal || isCpsLai3) && (
                     <div className="single-feature-card play-cps-indicator play-cps-mode-indicator" style={{ marginBottom: 12 }}>
@@ -974,7 +1173,7 @@ const PlayFase = () => {
                   <div className="single-feature-card play-cps-indicator play-cps-health-indicator" style={{ marginBottom: 12 }}>
                     <div className="single-feature-row" style={{ marginBottom: 0 }}>
                       <div className="single-feature-title">
-                        Health Indicator: <strong title={healthUsesSynthetic ? syntheticHealthReason || syntheticHealthPayload?.evidenceStatus : undefined}>{healthIndicatorValue}</strong>
+                        Health Indicator: <strong>{typeof healthIndicatorValue === "number" ? Number(healthIndicatorValue.toFixed(1)) : healthIndicatorValue}</strong>
                       </div>
 
                       <div className="single-feature-status">
@@ -982,13 +1181,12 @@ const PlayFase = () => {
                       </div>
 
                       <div className="single-feature-meta">
-                        {healthUsesSynthetic && <div className="single-feature-time"><span> Synthetic</span></div>}
                         <div className="single-feature-time">
                           Last health update: <span>{healthWhen}</span>
                         </div>
-                        {healthUsesSynthetic && !syntheticHealthComputed && (
-                          <div className="single-feature-time" title={syntheticHealthPayload?.evidenceStatus || 'No current synthetic Health sample'}>
-                            Reason: <span>{syntheticHealthReason}</span>
+                        {isPhysicalCps && (
+                          <div className="single-feature-time">
+                            Communication: <span>{communicationCurrent ? 'Current' : 'Unavailable'}</span>
                           </div>
                         )}
                       </div>
@@ -998,7 +1196,7 @@ const PlayFase = () => {
                   <div className="single-feature-card play-cps-oee-panel" style={{ marginBottom: 12 }}>
                     <div className="single-feature-row" style={{ marginBottom: 8 }}>
                       <div className="single-feature-title">
-                        Local OEE: <strong>{usesSyntheticIndicators ? formatSyntheticPercent(oeeValue) : formatPercent(oeeValue)}</strong>
+                        Local OEE: <strong>{formatPercent(oeeValue)}</strong>
                       </div>
 
                       <div className="single-feature-status">
@@ -1014,21 +1212,21 @@ const PlayFase = () => {
 
                     <div className="single-feature-row" style={{ marginBottom: 0 }}>
                       <div className="single-feature-title">
-                        Availability: <strong>{usesSyntheticIndicators ? formatSyntheticPercent(oeeAvailability) : formatPercent(oeeAvailability)}</strong>
+                        Availability: <strong>{formatPercent(oeeAvailability)}</strong>
                       </div>
 
                       <div className="single-feature-title">
-                        Performance: <strong>{usesSyntheticIndicators ? formatSyntheticPercent(oeePerformance) : formatPercent(oeePerformance)}</strong>
+                        Performance: <strong>{formatPercent(oeePerformance)}</strong>
                       </div>
 
                       <div className="single-feature-title">
-                        Quality: <strong>{usesSyntheticIndicators ? formatSyntheticPercent(oeeQuality) : formatPercent(oeeQuality)}</strong>
+                        Quality: <strong>{formatPercent(oeeQuality)}</strong>
                       </div>
                     </div>
 
                   </div>
 
-                  <div className="single-feature-card play-cps-operation-panel">
+                  {!isPhysicalCps && <div className="single-feature-card play-cps-operation-panel">
                     {features.length > 0 ? (
                       features.map((feat) => {
                         const statusText = globalStateText;
@@ -1109,7 +1307,7 @@ const PlayFase = () => {
                         </div>
                       </div>
                     )}
-                  </div>
+                  </div>}
                 </li>
               );
             })
@@ -1214,13 +1412,88 @@ const PlayFase = () => {
       {modalOpen && (
         <div className="modal-overlay" role="presentation" onClick={closeModal}>
           <div
-            className="modal"
+            className={modalPhysicalCps ? 'modal cps-details-modal' : 'modal'}
             role="dialog"
             aria-modal="true"
-            aria-labelledby="status-details-title"
+            aria-labelledby={modalPhysicalCps ? 'cps-details-title' : 'status-details-title'}
             onClick={(e) => e.stopPropagation()}
           >
             {(() => {
+              if (modalPhysicalCps) {
+                const cps = modalPhysicalCps;
+                const operationalData = cps.operationalData || {};
+                const officialDescription = modalAasDocument
+                  ? extractAasAssetDescription(modalAasDocument).description
+                  : null;
+                const cpsId = cps.formalId || cps.id || cps.cpsId || normalizeCpsId(cps.topic) || '—';
+                const assetName = cps.nome || cps.displayName || cpsId;
+                const description = String(officialDescription || '').trim();
+                const showDescription = description && !AAS_PLACEHOLDER_VALUE.test(description) &&
+                  description.toLowerCase() !== String(assetName).trim().toLowerCase();
+                const functionalities = modalAasDocument ? extractAasFunctionalities(modalAasDocument) : [];
+                const technicalCharacteristics = modalAasDocument
+                  ? extractAasTechnicalCharacteristics(modalAasDocument, { cpsId, assetName, description })
+                  : [];
+                const communication = modalPhysicalCommunication === true
+                  ? 'Connected'
+                  : modalPhysicalCommunication === false
+                    ? 'Unavailable'
+                    : '—';
+
+                return (
+                  <>
+                    <h3 id="cps-details-title" className="details-modal-title">CPS Details</h3>
+                    <div className="cps-details-sections">
+                      <section className="cps-details-section">
+                        <h4>Asset Identification</h4>
+                        <dl className="cps-details-property-list">
+                          <div><dt>CPS ID</dt><dd>{cpsId}</dd></div>
+                          <div><dt>Asset Name</dt><dd>{assetName}</dd></div>
+                          {showDescription && <div className="cps-details-description"><dt>Description</dt><dd>{description}</dd></div>}
+                        </dl>
+                      </section>
+
+                      <section className="cps-details-section">
+                        <h4>Functional Capabilities</h4>
+                        {modalAasState === 'loading' ? <p className="cps-details-empty">Loading AAS declarations…</p> :
+                          functionalities.length > 0 ? (
+                            <ul className="cps-details-capabilities">
+                              {functionalities.map((capability) => (
+                                <li key={capability.aasReference || capability.id}>
+                                  <strong>{capability.name}</strong>
+                                  {capability.description && !AAS_PLACEHOLDER_VALUE.test(capability.description) && <p>{capability.description}</p>}
+                                </li>
+                              ))}
+                            </ul>
+                          ) : <p className="cps-details-empty">{modalAasState === 'unavailable' ? 'AAS declarations unavailable.' : 'No capabilities declared.'}</p>}
+                      </section>
+                      <section className="cps-details-section">
+                        <h4>Technical Characteristics</h4>
+                        {modalAasState === 'loading' ? <p className="cps-details-empty">Loading AAS characteristics…</p> :
+                          technicalCharacteristics.length > 0 ? (
+                            <dl className="cps-details-property-list cps-details-technical-list">
+                              {technicalCharacteristics.map((item) => (
+                                <div key={item.key}><dt>{item.label}</dt><dd>{item.value}{item.unit ? ` ${item.unit}` : ''}{item.detail && <small>{item.detail}</small>}</dd></div>
+                              ))}
+                            </dl>
+                          ) : <p className="cps-details-empty">{modalAasState === 'unavailable' ? 'AAS characteristics unavailable.' : 'No confirmed technical characteristics declared.'}</p>}
+                      </section>
+                      <section className="cps-details-section">
+                        <h4>Operational Information</h4>
+                        <dl className="cps-details-property-list">
+                          <div><dt>Operation Status</dt><dd><span className={operationModeBadgeClass(modalPhysicalOperationStatus)}>{modalPhysicalOperationStatus ?? '—'}</span></dd></div>
+                          <div><dt>Communication</dt><dd>{communication}</dd></div>
+                          <div><dt>Last telemetry update</dt><dd>{formatPhysicalDetailsDateTime(operationalData.lastUpdate)}</dd></div>
+                        </dl>
+                      </section>
+                    </div>
+                    <div className="modal-footer">
+                      <button className="modal-cancel-btn" onClick={closeModal}>Close</button>
+                    </div>
+                  </>
+                );
+              }
+
               const info = statusExplanation(modalStatus);
               const when = modalLastUpdate ? new Date(modalLastUpdate).toLocaleString() : '—';
 

@@ -99,6 +99,21 @@ const formatDuration = (start, end) => {
   return minutes ? `${minutes}m ${seconds}s` : `${seconds}s`;
 };
 
+const EXPERIMENTAL_EPISODE_NAMES = {
+  MAINTAIN_OPERATIONAL_CONDITIONS: 'Historical Replay — Maintain Operational Conditions',
+  INVESTIGATE_OR_MONITOR_DEVIATION: 'Historical Replay — Investigate or Monitor Deviation',
+  MONITOR_NEXT_QUALIFIED_CYCLES: 'Historical Replay — Monitor Next Qualified Cycles',
+  CONTINUE_ACQUISITION: 'Historical Replay — Continue Evidence Acquisition',
+};
+
+const experimentalEpisodeName = (episode = {}) => {
+  if (episode.modality === 'SYNTHETIC_TEST') return 'Synthetic Test — Request Human Evaluation';
+  return EXPERIMENTAL_EPISODE_NAMES[episode.recommendation] || getEpisodeDisplayName(episode);
+};
+
+const formatState = (value, fallback = 'NOT_AVAILABLE') =>
+  scalarText(value, fallback).replaceAll('_', ' ');
+
 const prettyJson = (value) => {
   if (value === null || value === undefined || value === '') return '—';
   if (!isStructuredValue(value)) return scalarText(value);
@@ -172,6 +187,32 @@ const TRACE_SUMMARY_FIELDS = {
     ['Confidence', ['confidence', 'confidenceScore', 'probability']],
   ],
   Recommendation: [['Primary recommendation', ['text', 'recommendation', 'action', 'description']]],
+  'Operational Evidence': [
+    ['Origin', ['evidenceOrigin', 'provenance.evidenceOrigin']],
+    ['Reference', ['reference', 'provenance.reference']],
+    ['Timestamp', ['timestamp', 'provenance.timestamp']],
+  ],
+  'Learning Reference': [
+    ['Model version', ['modelVersion', 'learningModelVersion']],
+    ['Method', ['learningMethod', 'method']],
+    ['Reference', ['reference', 'id']],
+  ],
+  'Selective Governance': [
+    ['Selected policy', ['selected.policyCondition', 'selected.policyApplied']],
+    ['Governance status', ['selected.governanceStatus', 'governanceStatus']],
+    ['Decision', ['selected.governanceDecision', 'governanceDecision']],
+    ['Policy alternatives', ['alternativesCount']],
+  ],
+  'Human Contributions': [
+    ['Contributions', ['count']],
+    ['Review status', ['reviewStatus']],
+  ],
+  'Human Decision': [
+    ['Decision', ['humanDecision']],
+    ['Reviewer', ['reviewerId', 'contributor.subject']],
+  ],
+  'Operational Authorization': [['Status', ['status', 'actionAuthorization']]],
+  Execution: [['Status', ['status', 'executionStatus']]],
   'Human Observation': [
     ['Observation', ['observation', 'text', 'message', 'description']],
     ['Author', ['author', 'operator', 'recordedBy', 'createdBy']],
@@ -550,8 +591,9 @@ function RawBlock({ title, value }) {
 
 function TimelineStep({ icon, title, status, summaryFields, details, origin, association, expanded, onToggle, last = false }) {
   const active = status === 'RECORDED';
+  const reference = status === 'REFERENCE_AVAILABLE';
   const pending = status === 'PENDING';
-  const tone = active ? styles.recorded : pending ? styles.pending : styles.notAvailable;
+  const tone = active ? styles.recorded : reference ? styles.referenceAvailable : pending ? styles.pending : styles.notAvailable;
   return (
     <div style={{ display: 'grid', gridTemplateColumns: '28px 1fr', columnGap: 12 }}>
       <div style={{ display: 'grid', justifyItems: 'center' }}>
@@ -562,9 +604,9 @@ function TimelineStep({ icon, title, status, summaryFields, details, origin, ass
             borderRadius: 999,
             display: 'grid',
             placeItems: 'center',
-            background: active ? '#dbeafe' : '#f1f5f9',
-            color: active ? HCM_BLUE : HCM_GRAY,
-            border: `1px solid ${active ? '#bfdbfe' : '#e2e8f0'}`,
+            background: active ? '#dcfce7' : reference ? '#dbeafe' : '#f1f5f9',
+            color: active ? HCM_GREEN : reference ? HCM_BLUE : HCM_GRAY,
+            border: `1px solid ${active ? '#bbf7d0' : reference ? '#bfdbfe' : '#e2e8f0'}`,
             fontSize: 11,
             fontWeight: 900,
           }}
@@ -591,10 +633,16 @@ function TimelineStep({ icon, title, status, summaryFields, details, origin, ass
           </dl>
         ) : (
           <div className={styles.traceEmpty}>
-            {status === 'PENDING' ? 'Awaiting episode record.' : '—'}
+            {status === 'PENDING'
+              ? 'Awaiting episode record.'
+              : status === 'NOT_EVALUATED'
+                ? 'No operational action was executed; effectiveness has not been evaluated.'
+                : status === 'NOT_APPLICABLE'
+                  ? 'Not applicable because no operational action was executed.'
+                  : '—'}
           </div>
         )}
-        {active && hasDisplayValue(details) ? (
+        {(active || reference) && hasDisplayValue(details) ? (
           <details className={styles.traceDisclosure} open={expanded} onToggle={onToggle}>
             <summary>{expanded ? 'Hide JSON' : 'View JSON'}</summary>
             <div className={styles.traceOrigin}>{origin || 'Stored HCM record'}</div>
@@ -607,11 +655,13 @@ function TimelineStep({ icon, title, status, summaryFields, details, origin, ass
 }
 
 export default function HCMPanel() {
+  const [memoryScope, setMemoryScope] = useState('operational');
   const [episodes, setEpisodes] = useState([]);
   const [openEpisodes, setOpenEpisodes] = useState([]);
   const [effectiveness, setEffectiveness] = useState([]);
   const [knowledgeItems, setKnowledgeItems] = useState([]);
   const [selectedEpisodeId, setSelectedEpisodeId] = useState(null);
+  const hcmApiBase = `${getHcmApiBase()}${memoryScope === 'experimental' ? '/experimental' : ''}`;
   const [episodeCpsFilter, setEpisodeCpsFilter] = useState('ALL');
   const [curationDrafts, setCurationDrafts] = useState({});
   const [curationSaving, setCurationSaving] = useState({});
@@ -644,18 +694,63 @@ export default function HCMPanel() {
   const predictionEvent = latestEvent(latestEvents, 'prediction');
   const feedbackEvent = latestEvent(latestEvents, 'feedback');
   const experienceEvent = latestEvent(latestEvents, 'experience_learned');
-  const cognitiveTrace = useMemo(() => {
+  const learningEvent = latestEvent(latestEvents, 'learning');
+  const governanceEvents = latestEvents.filter((event) => event.eventType === 'governance_check');
+  const humanContributionEvents = latestEvents.filter((event) => event.eventType === 'human_observation');
+  const humanContributions = humanContributionEvents.map((event) => event.content);
+  const selectedGovernance = governanceEvents.find((event) =>
+    humanContributions.some((review) =>
+      review?.governanceProfile?.profileId === event.content?.experimentalProfileId
+    )
+  )?.content || (governanceEvents.length === 1 ? governanceEvents[0].content : null);
+  const governanceTrace = governanceEvents.length ? {
+    selected: selectedGovernance,
+    alternativesCount: governanceEvents.length,
+    alternatives: governanceEvents.map((event) => event.content),
+    matrixNature: 'EXPERIMENTAL POLICY COMPARISON — NOT MULTIPLE OPERATIONAL DECISIONS',
+  } : null;
+  const humanReviewStatus = humanContributions.length
+    ? humanContributions.every((review) => review.reviewStatus === 'COMPLETED') ? 'COMPLETED' : 'RECORDED'
+    : 'NOT_REQUIRED_OR_NOT_RECORDED';
+  const cognitiveTrace = (() => {
     const selectedCpsId = episodeCpsId(selectedEpisode).toLowerCase();
     const relevantKnowledge = selectedEpisode
       ? knowledgeItems.filter((item) => scalarText(item?.cpsId, '').toLowerCase() === selectedCpsId)
       : [];
     const trace = buildCognitiveTrace({ knowledgeItems: relevantKnowledge, episode: selectedDetail || selectedEpisode });
     const byLabel = new Map(trace.map((step) => [step.label, step]));
+    if (memoryScope !== 'experimental') {
+      return [
+        'Provenance', 'Health', 'Learning', 'Reasoning', 'Prediction', 'Recommendation',
+        'Human Observation', 'Decision', 'Feedback', 'Effectiveness',
+      ].map((label) => byLabel.get(label) || { label, value: null, origin: '' });
+    }
+    const referenceFromReviews = humanContributions[0] || null;
+    const get = (label) => byLabel.get(label) || { label, value: null, origin: '' };
+    const learning = get('Learning');
+    const reasoning = get('Reasoning');
+    const prediction = get('Prediction');
     return [
-      'Provenance', 'Health', 'Learning', 'Reasoning', 'Prediction', 'Recommendation',
-      'Human Observation', 'Decision', 'Feedback', 'Effectiveness',
-    ].map((label) => byLabel.get(label) || { label, value: null, origin: '' });
-  }, [knowledgeItems, selectedDetail, selectedEpisode]);
+      get('Provenance'),
+      {
+        label: 'Operational Evidence',
+        value: selectedEpisode?.contextSnapshot?.provenance || referenceFromReviews?.evidence || null,
+        origin: selectedEpisode?.contextSnapshot?.sourceExperimentId || '',
+      },
+      get('Health'),
+      { ...learning, label: 'Learning Reference', status: learning.value ? 'RECORDED' : referenceFromReviews?.learningModelVersion ? 'REFERENCE_AVAILABLE' : 'NOT_AVAILABLE', value: learning.value || (referenceFromReviews ? { modelVersion: referenceFromReviews.learningModelVersion } : null) },
+      { ...reasoning, status: reasoning.value ? 'RECORDED' : referenceFromReviews?.cognitiveReferences?.reasoningId ? 'REFERENCE_AVAILABLE' : 'NOT_AVAILABLE', value: reasoning.value || (referenceFromReviews ? { reasoningId: referenceFromReviews.cognitiveReferences?.reasoningId } : null) },
+      { ...prediction, status: prediction.value ? 'RECORDED' : referenceFromReviews?.cognitiveReferences?.predictionId ? 'REFERENCE_AVAILABLE' : 'NOT_AVAILABLE', value: prediction.value || (referenceFromReviews ? { predictionId: referenceFromReviews.cognitiveReferences?.predictionId } : null) },
+      get('Recommendation'),
+      { label: 'Selective Governance', value: governanceTrace, origin: 'Stored experimental governance evaluations' },
+      { label: 'Human Contributions', value: humanContributions.length ? { count: humanContributions.length, reviewStatus: humanReviewStatus, contributions: humanContributions } : null, origin: 'Stored Human Review records' },
+      { label: 'Human Decision', value: humanContributions.at(-1) || null, origin: 'Declared human evaluation — not operational authorization' },
+      { label: 'Operational Authorization', value: { status: selectedEpisode?.authorizationStatus || selectedEpisode?.contextSnapshot?.authorizationStatus }, origin: 'Stored episode state' },
+      { label: 'Execution', value: { status: selectedEpisode?.executionStatus || selectedEpisode?.contextSnapshot?.executionStatus }, origin: 'Stored episode state' },
+      { ...get('Feedback'), status: selectedEpisode?.executionStatus === 'NOT_EXECUTED' ? 'NOT_APPLICABLE' : undefined },
+      { ...get('Effectiveness'), status: selectedEpisode?.effectivenessStatus === 'NOT_EVALUATED' ? 'NOT_EVALUATED' : undefined },
+    ];
+  })();
   const traceEpisodeOpen = (selectedDetail?.status || selectedEpisode?.status) === 'open';
   const initialContext = selectedDetail?.chain?.initialContext || selectedEpisode?.contextSnapshot || {};
   const targetContext = initialContext?.analytics ? initialContext : initialContext?.global || initialContext;
@@ -751,6 +846,7 @@ export default function HCMPanel() {
           episode.targetCps === selectedEpisode.targetCps ||
           compactJson(episode.contextSnapshot).toLowerCase().includes(dominantLoss.toLowerCase())
       )
+      .sort((left, right) => Number(right.modality === selectedEpisode.modality) - Number(left.modality === selectedEpisode.modality))
       .slice(0, 3)
       .map((episode) => {
         const episodeEffectiveness = effectiveness.find((item) => item.episodeId === episode.episodeId);
@@ -787,7 +883,8 @@ export default function HCMPanel() {
     setCurationSaving((prev) => ({ ...prev, [knowledgeId]: true }));
     setError('');
     try {
-      const response = await fetch(`${getHcmApiBase()}/knowledge/${knowledgeId}/curation`, {
+      if (memoryScope === 'experimental') throw new Error('Experimental imported knowledge is read-only.');
+      const response = await fetch(`${hcmApiBase}/knowledge/${knowledgeId}/curation`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -815,7 +912,7 @@ export default function HCMPanel() {
     } finally {
       setCurationSaving((prev) => ({ ...prev, [knowledgeId]: false }));
     }
-  }, [curationDrafts]);
+  }, [curationDrafts, hcmApiBase, memoryScope]);
 
   const loadEpisodeDetail = useCallback(async (episodeId, signal) => {
     if (!episodeId) {
@@ -836,7 +933,7 @@ export default function HCMPanel() {
       timeoutController.abort();
     }, 10000);
     try {
-      const detailResponse = await fetch(`${getHcmApiBase()}/episode/${episodeId}`, {
+      const detailResponse = await fetch(`${hcmApiBase}/episode/${episodeId}`, {
         cache: 'no-store',
         signal: timeoutController.signal,
       });
@@ -859,7 +956,7 @@ export default function HCMPanel() {
       signal?.removeEventListener('abort', abortFromParent);
       setDetailsLoading(false);
     }
-  }, []);
+  }, [hcmApiBase]);
 
   const selectEpisode = useCallback((episodeId) => {
     const nextEpisodeId = episodeId || null;
@@ -899,7 +996,7 @@ export default function HCMPanel() {
         }, 10000);
 
         try {
-          const response = await fetch(`${getHcmApiBase()}${path}`, {
+          const response = await fetch(`${hcmApiBase}${path}`, {
             cache: 'no-store',
             signal: timeoutController.signal,
           });
@@ -920,7 +1017,7 @@ export default function HCMPanel() {
       try {
         const results = await Promise.allSettled([
           fetchCollection('/episodes?limit=20', 'Episodes'),
-          fetchCollection('/episodes/open', 'Open episodes'),
+          fetchCollection(memoryScope === 'experimental' ? '/episodes?status=open' : '/episodes/open', 'Open episodes'),
           fetchCollection('/effectiveness?limit=20', 'Effectiveness'),
           fetchCollection('/knowledge?limit=20', 'Knowledge'),
         ]);
@@ -973,7 +1070,7 @@ export default function HCMPanel() {
         });
       }
     },
-    [loadEpisodeDetail]
+    [hcmApiBase, loadEpisodeDetail, memoryScope]
   );
 
   useEffect(() => {
@@ -999,9 +1096,29 @@ export default function HCMPanel() {
             Local cognitive episode memory for ACSM learning, reasoning, decisions, feedback, and effectiveness.
           </div>
         </div>
-        <TinyButton onClick={() => loadEpisodes().catch((err) => setError(err?.message || 'Failed to refresh HCM data.'))}>
-          Refresh
-        </TinyButton>
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+          <TinyButton onClick={() => setMemoryScope((value) => value === 'operational' ? 'experimental' : 'operational')}>
+            {memoryScope === 'experimental' ? 'View Operational HCM' : 'View Experimental HCM'}
+          </TinyButton>
+          {memoryScope === 'experimental' ? <TinyButton onClick={async () => {
+            setError('');
+            const response = await fetch(`${getHcmApiBase()}/experimental/integrate`, { method: 'POST' });
+            const body = await response.json().catch(() => null);
+            if (!response.ok) return setError(body?.error || 'Experimental integration failed.');
+            loadEpisodes().catch((err) => setError(err?.message || 'Failed to refresh experimental HCM.'));
+          }}>Integrate Experiment Artifacts</TinyButton> : null}
+          <TinyButton onClick={() => { window.location.href = '/experiments/human-review'; }}>Open Human Review</TinyButton>
+          <TinyButton onClick={() => loadEpisodes().catch((err) => setError(err?.message || 'Failed to refresh HCM data.'))}>Refresh</TinyButton>
+        </div>
+      </div>
+
+      <div style={{ ...cardStyle, borderColor: memoryScope === 'experimental' ? '#c4b5fd' : '#bfdbfe', background: memoryScope === 'experimental' ? '#f5f3ff' : '#eff6ff' }}>
+        <strong>{memoryScope === 'experimental' ? 'EXPERIMENTAL ISOLATED HCM' : 'OPERATIONAL HCM'}</strong>
+        <div style={{ marginTop: 4, fontSize: 12, color: '#475569' }}>
+          {memoryScope === 'experimental'
+            ? 'Explicit import only. Historical replay and synthetic test knowledge remain isolated from operational physical knowledge.'
+            : 'Existing operational repository. Experimental integration does not write to this scope.'}
+        </div>
       </div>
 
       {error ? (
@@ -1054,7 +1171,7 @@ export default function HCMPanel() {
                         ) : null}
                       </div>
                     ) : null}
-                    <div style={{ marginTop: 10, display: 'grid', gap: 8 }}>
+                    {memoryScope === 'operational' ? <div style={{ marginTop: 10, display: 'grid', gap: 8 }}>
                       <input
                         value={curationDrafts[item.knowledgeId]?.curatedBy ?? ''}
                         onChange={(event) => setDraftOperator(item.knowledgeId, event.target.value)}
@@ -1087,7 +1204,7 @@ export default function HCMPanel() {
                           Annotate
                         </TinyButton>
                       </div>
-                    </div>
+                    </div> : null}
                   </div>
                 );
               })
@@ -1133,7 +1250,9 @@ export default function HCMPanel() {
                   {!filteredEpisodes.length ? <option value="">No episodes for this CPS</option> : null}
                   {filteredEpisodes.map((episode) => (
                     <option key={episode.episodeId} value={episode.episodeId}>
-                      {getEpisodeOptionLabel(episode)}
+                      {memoryScope === 'experimental'
+                        ? `${experimentalEpisodeName(episode)} — ${formatState(episode.status)}`
+                        : getEpisodeOptionLabel(episode)}
                     </option>
                   ))}
                 </select>
@@ -1147,10 +1266,18 @@ export default function HCMPanel() {
           {selectedEpisode ? <div className={styles.industrialCard}>
             <SectionHeader title="Episode Summary" />
             <div style={{ marginTop: 12, display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 10 }}>
-              <FieldCard label="Episode" value={getEpisodeDisplayName(selectedEpisode)} wide origin={selectedEpisode.displayName ? 'STORED HCM NAME' : 'DERIVED LABEL'} />
+              <FieldCard label="Episode Name" value={memoryScope === 'experimental' ? experimentalEpisodeName(selectedEpisode) : getEpisodeDisplayName(selectedEpisode)} wide origin={memoryScope === 'experimental' ? 'SEMANTIC PRESENTATION' : selectedEpisode.displayName ? 'STORED HCM NAME' : 'DERIVED LABEL'} />
               <FieldCard label="Episode ID" value={<EpisodeId episodeId={selectedEpisode.episodeId} />} wide origin="IMMUTABLE KEY" />
+              <FieldCard label="CPS" value={episodeCpsId(selectedEpisode)} origin="RECORDED IDENTITY" />
+              <FieldCard label="Execution Mode" value={formatState(selectedEpisode.modality || 'OPERATIONAL')} origin="PROVENANCE" />
+              <FieldCard label="Knowledge Origin" value={selectedEpisode.knowledgeOrigin || 'OPERATIONAL'} origin="PROVENANCE" />
+              <FieldCard label="Governance Status" value={selectedGovernance?.governanceStatus || (governanceEvents.length ? 'COMPARATIVE_MATRIX_RECORDED' : 'NOT_AVAILABLE')} origin={selectedGovernance ? 'SELECTED EXPERIMENTAL POLICY' : 'PRESENTATION'} />
+              <FieldCard label="Human Review Status" value={humanReviewStatus} origin="HUMAN CONTRIBUTIONS" />
+              <FieldCard label="Operational Authorization" value={selectedEpisode.authorizationStatus || 'NOT_AVAILABLE'} origin="RECORDED STATE" />
+              <FieldCard label="Execution Status" value={selectedEpisode.executionStatus || 'NOT_AVAILABLE'} origin="RECORDED STATE" />
+              <FieldCard label="Effectiveness Status" value={selectedEpisode.effectivenessStatus || normalizeResult(latestEffectiveness?.result)} origin="RECORDED STATE" />
               <FieldCard
-                label="Status"
+                label="Episode Status"
                 value={
                   <span style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                     <Badge tone={statusTone(selectedEpisode?.status)}>{text(selectedEpisode?.status).toUpperCase()}</Badge>
@@ -1160,9 +1287,13 @@ export default function HCMPanel() {
                   </span>
                 }
               />
-              <FieldCard label="Start" value={formatDate(selectedEpisode?.startedAt)} origin="HISTORICAL" />
-              <FieldCard label="End" value={formatDate(selectedEpisode?.closedAt)} origin="HISTORICAL" />
-              <FieldCard label="Duration" value={formatDuration(selectedEpisode?.startedAt, selectedEpisode?.closedAt)} origin="HISTORICAL" />
+              <FieldCard label="Evidence Timestamp" value={formatDate(selectedEpisode?.contextSnapshot?.provenance?.timestamp || selectedEpisode?.startedAt)} origin="ORIGINAL EVIDENCE" />
+              <FieldCard label="Experimental Time" value={formatDate(selectedGovernance?.experimentalTime || recommendationEvent?.timestamp)} origin="EXPERIMENT" />
+              <FieldCard label="Recommendation Generated" value={formatDate(recommendationEvent?.timestamp || recommendationEvent?.content?.timestamp)} origin="COGNITIVE OUTPUT" />
+              <FieldCard label="Governance Evaluated" value={formatDate(selectedGovernance?.experimentalTime)} origin="GOVERNANCE" />
+              <FieldCard label="Human Review Timestamp" value={formatDate(humanContributions.at(-1)?.reviewedAt)} origin="HUMAN REVIEW" />
+              <FieldCard label="HCM Integration Timestamp" value="NOT_AVAILABLE" origin="NOT RECORDED IN V1" />
+              <FieldCard label="Operational Duration" value={memoryScope === 'experimental' ? 'NOT_AVAILABLE' : formatDuration(selectedEpisode?.startedAt, selectedEpisode?.closedAt)} origin={memoryScope === 'experimental' ? 'NOT DERIVABLE' : 'HISTORICAL'} />
             </div>
           </div> : (
             <div className={styles.episodeEmpty}>No episode is available for the selected CPS filter.</div>
@@ -1173,20 +1304,20 @@ export default function HCMPanel() {
               title="Context"
               action={<TinyButton onClick={() => setRawContextVisible((value) => !value)}>{rawContextVisible ? 'Hide JSON' : 'View JSON'}</TinyButton>}
             />
-            <div className={styles.contextLegend}><span className={styles.historicalDot} />Stored historical snapshot — not live operational data</div>
+            <div className={styles.contextLegend}><span className={styles.historicalDot} />Stored historical snapshot — not live operational data. Missing values are not reconstructed from later or current telemetry.</div>
             <div style={{ marginTop: 12, display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))', gap: 10 }}>
               <FieldCard label="CPS" value={criticalCps} origin="HISTORICAL" />
-              <FieldCard label="Asset" value={criticalAssetName} origin="HISTORICAL" />
-              <FieldCard label="OEE" value={formatPct(selectedEpisode?.oee ?? selectedEpisode?.globalOEE)} origin="HISTORICAL" />
-              <FieldCard label="Availability" value={formatPct(beforeMetrics?.availability)} origin="HISTORICAL" />
-              <FieldCard label="Performance" value={formatPct(beforeMetrics?.performance)} origin="HISTORICAL" />
-              <FieldCard label="Quality" value={formatPct(beforeMetrics?.quality)} origin="HISTORICAL" />
-              <FieldCard label="Health" value={hasDisplayValue(initialContext?.health || targetContext?.health) ? initialContext?.health || targetContext?.health : 'NO_DATA'} origin="HISTORICAL" />
-              <FieldCard label="Target OEE" value={formatPct(selectedEpisode?.targetOEE)} origin="HISTORICAL" />
+              <FieldCard label="Asset" value={criticalAssetName === '—' ? 'NOT_AVAILABLE' : criticalAssetName} origin="HISTORICAL CONTEXT" />
+              <FieldCard label="OEE" value={toNumberOrNull(selectedEpisode?.oee ?? selectedEpisode?.globalOEE) === null ? 'NOT_AVAILABLE' : formatPct(selectedEpisode?.oee ?? selectedEpisode?.globalOEE)} origin="HISTORICAL CONTEXT" />
+              <FieldCard label="Availability" value={beforeMetrics?.availability === null || beforeMetrics?.availability === undefined ? 'NOT_AVAILABLE' : formatPct(beforeMetrics.availability)} origin="HISTORICAL CONTEXT" />
+              <FieldCard label="Performance" value={beforeMetrics?.performance === null || beforeMetrics?.performance === undefined ? 'NOT_AVAILABLE' : formatPct(beforeMetrics.performance)} origin="HISTORICAL CONTEXT" />
+              <FieldCard label="Quality" value={beforeMetrics?.quality === null || beforeMetrics?.quality === undefined ? 'NOT_AVAILABLE' : formatPct(beforeMetrics.quality)} origin="HISTORICAL CONTEXT · QUALITY PROXY WHEN PRESENT" />
+              <FieldCard label="Health" value={hasDisplayValue(initialContext?.health || targetContext?.health) ? initialContext?.health || targetContext?.health : 'NOT_AVAILABLE'} origin="HISTORICAL CONTEXT" />
+              <FieldCard label="Target OEE Reference" value={formatPct(selectedEpisode?.targetOEE)} origin="HCM DEFAULT CONFIGURATION · NOT OBSERVED EVIDENCE" />
               <FieldCard label="Risk" value={risk} origin="HISTORICAL" />
               <FieldCard label="Dominant Loss" value={dominantLoss} origin="HISTORICAL" />
               <FieldCard label="Probable Cause" value={probableCause} origin="HISTORICAL" />
-              <FieldCard label="System State" value={systemState} origin="HISTORICAL" />
+              <FieldCard label="System State" value={systemState === '—' ? 'NOT_AVAILABLE' : systemState} origin="HISTORICAL CONTEXT" />
             </div>
             {rawContextVisible ? <RawBlock title="Raw Context" value={initialContext} /> : null}
           </div> : null}
@@ -1203,8 +1334,8 @@ export default function HCMPanel() {
             <div style={{ marginTop: 14 }}>
               {cognitiveTrace.map((step, index) => {
                 const recorded = hasDisplayValue(step.value);
-                const status = recorded ? 'RECORDED' : traceEpisodeOpen ? 'PENDING' : 'NOT_AVAILABLE';
-                const icon = ({ Provenance: 'PR', Health: 'H', Learning: 'L', Reasoning: 'R', Prediction: 'P', Recommendation: 'RC', 'Human Observation': 'HO', Decision: 'D', Feedback: 'F', Effectiveness: 'E' })[step.label];
+                const status = step.status || (recorded ? 'RECORDED' : traceEpisodeOpen ? 'PENDING' : 'NOT_AVAILABLE');
+                const icon = ({ Provenance: 'PR', 'Operational Evidence': 'OE', Health: 'H', 'Learning Reference': 'L', Reasoning: 'R', Prediction: 'P', Recommendation: 'RC', 'Selective Governance': 'SG', 'Human Contributions': 'HC', 'Human Decision': 'HD', 'Operational Authorization': 'OA', Execution: 'EX', Feedback: 'F', Effectiveness: 'E' })[step.label];
                 return (
                   <TimelineStep
                     key={step.label}
@@ -1227,8 +1358,59 @@ export default function HCMPanel() {
             </div>
           </div> : null}
 
+          {memoryScope === 'experimental' && selectedEpisode && governanceEvents.length ? <div className={styles.industrialCard}>
+            <SectionHeader title="Selective Governance" />
+            <div style={{ marginTop: 8, color: '#475569', fontSize: 12 }}>
+              Experimental policy alternatives associated with one recommendation. These are not three executed operational decisions.
+            </div>
+            <div className={styles.contributionGrid}>
+              {governanceEvents.map((event) => {
+                const item = event.content || {};
+                const selected = selectedGovernance?.experimentalProfileId === item.experimentalProfileId;
+                return <div key={event.eventId} className={`${styles.contributionCard} ${selected ? styles.selectedAlternative : ''}`}>
+                  <div className={styles.cardHeading}>{item.policyCondition || 'Experimental policy'} {selected ? '· SELECTED FOR HUMAN-REVIEW SCENARIO' : '· COMPARATIVE ALTERNATIVE'}</div>
+                  <dl className={styles.detailList}>
+                    <div><dt>Governance Profile</dt><dd>{item.experimentalProfileId || 'NOT_AVAILABLE'}</dd></div>
+                    <div><dt>Profile Version</dt><dd>{item.experimentalProfileVersion || 'NOT_AVAILABLE'}</dd></div>
+                    <div><dt>Applicable Policy</dt><dd>{item.applicablePolicy || item.policyApplied || 'NOT_AVAILABLE'}</dd></div>
+                    <div><dt>Governance Status</dt><dd>{item.governanceStatus || 'NOT_AVAILABLE'}</dd></div>
+                    <div><dt>Governance Decision</dt><dd>{item.governanceDecision || 'NOT_AVAILABLE'}</dd></div>
+                    <div><dt>Decision Rationale</dt><dd>{item.decisionRationale || 'NOT_AVAILABLE'}</dd></div>
+                    <div><dt>Human Review Requirement</dt><dd>{item.humanReviewRequirement || 'NOT_AVAILABLE'}</dd></div>
+                    <div><dt>Governance Timestamp</dt><dd>{formatDate(item.experimentalTime || event.timestamp)}</dd></div>
+                  </dl>
+                </div>;
+              })}
+            </div>
+          </div> : null}
+
+          {memoryScope === 'experimental' && selectedEpisode ? <div className={styles.industrialCard}>
+            <SectionHeader title="Human Contributions" />
+            {humanContributions.length ? <div className={styles.contributionGrid}>
+              {humanContributions.map((contribution) => <div key={contribution.humanReviewId} className={styles.contributionCard}>
+                <div className={styles.cardHeading}>HUMAN KNOWLEDGE CONTRIBUTION · DECLARED IDENTITY</div>
+                <dl className={styles.detailList}>
+                  <div><dt>Human Review ID</dt><dd>{contribution.humanReviewId}</dd></div>
+                  <div><dt>Reviewer</dt><dd>{contribution.reviewerId}</dd></div>
+                  <div><dt>Human Decision</dt><dd>{contribution.humanDecision}</dd></div>
+                  <div><dt>Rationale</dt><dd>{contribution.rationale}</dd></div>
+                  <div><dt>Additional Knowledge</dt><dd>{contribution.additionalKnowledge}</dd></div>
+                  <div><dt>Review Timestamp</dt><dd>{formatDate(contribution.reviewedAt)}</dd></div>
+                  <div><dt>Execution Mode</dt><dd>{contribution.executionMode}</dd></div>
+                  <div><dt>Contribution Origin</dt><dd>{contribution.provenance?.contributionOrigin || 'HUMAN'}</dd></div>
+                </dl>
+                <div className={styles.safetyNote}>Informational recommendation evaluation only · NOT_AUTHORIZED · NOT_EXECUTED</div>
+              </div>)}
+            </div> : <div className={styles.traceEmpty}>No human contribution is associated with this episode.</div>}
+          </div> : null}
+
           <div style={cardStyle}>
             <SectionHeader title="Decision Evaluation" />
+            {selectedEpisode?.effectivenessStatus === 'NOT_EVALUATED' ? (
+              <div role="status" className={styles.notEvaluatedNotice}>
+                No operational action was executed; effectiveness has not been evaluated. Human knowledge is recorded, but no operational lesson has been proven.
+              </div>
+            ) : null}
             {invalidHistoricalMetrics ? (
               <div role="alert" style={{ marginTop: 10, border: '1px solid #fca5a5', borderRadius: 8, background: '#fef2f2', color: '#991b1b', padding: 10, fontSize: 12, fontWeight: 900 }}>
                 INVALID HISTORICAL METRICS — stored values are preserved but are outside the trusted 0–1 scale and are not presented as physical improvement or degradation.
@@ -1259,7 +1441,11 @@ export default function HCMPanel() {
                 lineHeight: 1.55,
               }}
             >
-              &quot;{invalidHistoricalMetrics ? 'Historical effectiveness metrics are outside the trusted 0–1 scale; no operational effectiveness conclusion is presented.' : lessonLearned}&quot;
+              &quot;{selectedEpisode?.effectivenessStatus === 'NOT_EVALUATED'
+                ? 'Human knowledge was recorded without an operational intervention; no effectiveness conclusion is available.'
+                : invalidHistoricalMetrics
+                  ? 'Historical effectiveness metrics are outside the trusted 0–1 scale; no operational effectiveness conclusion is presented.'
+                  : lessonLearned}&quot;
             </div>
           </div>
 
@@ -1271,9 +1457,10 @@ export default function HCMPanel() {
                   <div key={text(episode.episodeId)} style={{ ...cardStyle, padding: 12, background: '#f8fafc' }}>
                     <div style={{ display: 'flex', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' }}>
                       <strong style={{ color: '#0f172a', fontSize: 13 }}>
-                        <DisplayValue value={getEpisodeDisplayName(episode)} />
+                        <DisplayValue value={memoryScope === 'experimental' ? experimentalEpisodeName(episode) : getEpisodeDisplayName(episode)} />
                       </strong>
                       <span style={{ display: 'flex', gap: 6 }}>
+                        <Badge tone={episode.modality === selectedEpisode.modality ? statusTone('closed') : resultTone('unknown')}>{formatState(episode.modality || 'OPERATIONAL')}</Badge>
                         <Badge tone={statusTone(episode.status)}>{text(episode.status).toUpperCase()}</Badge>
                         <Badge tone={resultTone(item?.result)}>{normalizeResult(item?.result)}</Badge>
                       </span>
@@ -1282,8 +1469,8 @@ export default function HCMPanel() {
                       <EpisodeId episodeId={episode.episodeId} />
                     </div>
                     <div style={{ marginTop: 8, color: '#475569', fontSize: 13 }}>
-                      Global Gain: <strong>{formatPct(item?.globalOEEGain)}</strong> | Decision Score:{' '}
-                      <strong>{scoreDecision(item) ?? '-'}</strong>
+                      Context: <strong>{episode.modality === selectedEpisode.modality ? 'SAME MODALITY' : 'CROSS-MODALITY · INFORMATIONAL ONLY'}</strong> | Operational reuse:{' '}
+                      <strong>{episode.modality === 'SYNTHETIC_TEST' ? 'NOT ELIGIBLE' : 'NOT AUTOMATICALLY ELIGIBLE'}</strong>
                     </div>
                     <div style={{ marginTop: 6, color: '#334155', fontSize: 13 }}>
                       <DisplayValue value={similarRecommendation} />

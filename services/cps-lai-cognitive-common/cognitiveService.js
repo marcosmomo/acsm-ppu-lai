@@ -30,12 +30,13 @@ const inferred = (origin, timestamp, evidenceReferences) => ({
   classification: 'INFERRED', origin, timestamp, evidenceReferences: clone(evidenceReferences),
 });
 
-export const createCognitiveContract = ({ cpsId, station }) => {
+export const createCognitiveContract = ({ cpsId, station, profile = null }) => {
   const normalizedCpsId = String(cpsId).toLowerCase();
   const modelVersion = `${normalizedCpsId}-cognitive-v1`;
   const outputTopic = `acsm/${normalizedCpsId}/learning`;
   const inputTopics = Object.freeze(['oee', 'status', 'data', 'intervention'].map((kind) => `${normalizedCpsId}/${kind}`));
-  return Object.freeze({ cpsId: normalizedCpsId, station, modelVersion, outputTopic, inputTopics });
+  if (profile && profile.cpsId !== normalizedCpsId) throw new Error('Cognitive profile and contract CPS identity must match.');
+  return Object.freeze({ cpsId: normalizedCpsId, station, modelVersion, outputTopic, inputTopics, profile });
 };
 
 export const normalizeOeeEvidence = (contract, input) => {
@@ -126,8 +127,14 @@ export class ExperimentalCognitiveAnalysis {
       metrics, patterns, dominantPattern: patterns[0] ?? (ready ? 'stable_operation' : null),
       anomalyScore, confidence: ready ? round(clamp(0.5 + Math.min(usable.length, 20) / 40)) : 0, provenance,
     };
-    let prediction = { state: 'not_generated', reason: ready ? null : 'insufficient_qualified_evidence', confidence: 0, provenance };
-    if (ready) {
+    const predictionEnabled = this.contract.profile?.mechanisms?.prediction?.enabled !== false;
+    let prediction = {
+      state: 'not_generated',
+      reason: !ready ? 'insufficient_qualified_evidence' : !predictionEnabled ? 'physical_target_unconfirmed' : null,
+      confidence: 0,
+      provenance,
+    };
+    if (ready && predictionEnabled) {
       const expected = Object.fromEntries(METRICS.map((metric) => {
         const values = usable.map((entry) => entry.metrics[metric]);
         return [metric, round(clamp(values.at(-1) + slope(values) * this.horizonSamples))];
@@ -145,7 +152,8 @@ export class ExperimentalCognitiveAnalysis {
       observations: ready ? [`Dominant persisted OEE component loss: ${dominantLoss}.`] : [`${usable.length} of ${this.minimumSamples} qualified samples available.`],
       hypotheses: [], evidence: clone(evidenceReferences), provenance,
     };
-    const recommendation = ready ? {
+    const recommendationEnabled = this.contract.profile?.mechanisms?.recommendation?.enabled !== false;
+    const recommendation = ready && recommendationEnabled ? {
       state: 'generated', category: prediction.risk === 'low' ? 'continue_observation' : 'investigate_dominant_loss',
       recommendedAction: prediction.risk === 'low'
         ? 'Continue monitoring the persisted evidence window.'
@@ -154,7 +162,10 @@ export class ExperimentalCognitiveAnalysis {
       evidence: clone(evidenceReferences), execution: 'not_authorized', provenance,
     } : {
       state: 'not_generated', category: null, recommendedAction: 'NOT_AVAILABLE',
-      rationale: 'Qualified evidence is insufficient; no recommendation was generated.', evidence: [], execution: 'not_applicable', provenance,
+      rationale: !ready
+        ? 'Qualified evidence is insufficient; no recommendation was generated.'
+        : 'The physical target and evidence semantics are not confirmed; no physical recommendation was generated.',
+      evidence: ready ? clone(evidenceReferences) : [], execution: 'not_applicable', provenance,
     };
     return {
       schemaVersion: '1.0', cpsId: this.contract.cpsId, station: this.contract.station,
@@ -167,6 +178,11 @@ export class ExperimentalCognitiveAnalysis {
         measurementPolicy: 'Persisted inputs are preserved; cognitive outputs are INFERRED and never physical measurements.',
       },
       functionalImpact: { capability: this.contract.station, operationalAuthority: 'advisory_only' },
+      cognitiveProfile: this.contract.profile ? {
+        profileVersion: this.contract.profile.profileVersion,
+        evidenceMapping: this.contract.profile.evidence.physicalMapping,
+        predictionTarget: clone(this.contract.profile.predictiveTarget),
+      } : null,
     };
   }
 }

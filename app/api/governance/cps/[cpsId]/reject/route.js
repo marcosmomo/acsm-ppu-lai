@@ -1,4 +1,5 @@
-import { rejectGovernanceProfile } from '../../../../../../services/governance/governanceStore';
+import { getGovernanceProfile, rejectGovernanceProfile } from '../../../../../../services/governance/governanceStore';
+import { assertPolicyRevisionPlugPhase } from '../../../../../../lib/governance/policyRevisionLifecycleGuard.mjs';
 import { jsonError, jsonOk, readJsonBody } from '../../../_response';
 
 export async function POST(request, { params }) {
@@ -11,11 +12,15 @@ export async function POST(request, { params }) {
       error.details = { code: 'GOVERNANCE_IDENTITY_REQUIRED' };
       throw error;
     }
-    return jsonOk(await rejectGovernanceProfile(cpsId, body?.rejectedBy || 'human-operator', {
+    const expected = {
       profileId: body?.profileId || null,
       plugCycleId: body?.plugCycleId || null,
       plugEventId: body?.plugEventId || null,
-    }));
+    };
+    if (getGovernanceProfile(cpsId)?.pendingRevision?.profileId === expected.profileId) {
+      assertPolicyRevisionPlugPhase(cpsId, expected);
+    }
+    return jsonOk(await rejectGovernanceProfile(cpsId, body?.rejectedBy || 'human-operator', expected));
   } catch (error) {
     return jsonError(error);
   }

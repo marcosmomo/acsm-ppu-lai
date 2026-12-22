@@ -100,3 +100,29 @@ node_modules/
 *.p12
 .cloudflared/
 
+
+# Local dependencies and runtime files
+node_modules/
+.next/
+.runtime-logs/
+maintenance-backups/
+*.tsbuildinfo
+*.log
+
+# Credentials
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Node-RED local runtime
+node-red/lai/.node-red-lai/
+node-red/lai/diagnostics/
+
+# Experimental runtime data
+data/hcm-experimental-cpslai1.json
+*.writer.lock/
+services/cps-lai-01-cognitive/experiments/
+services/cps-lai-cognitive-common/experiments/
+

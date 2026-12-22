@@ -164,10 +164,10 @@ test('a later cpslai3/status update cannot replace physical operationalData from
   assert.match(contextSource, /\.\.\.\(isCpsLai3Status \? \{\} : \{ operationalData: nextOperationalData \}\)/);
 });
 
-test('CPSContext initializes LAI-02/03 with INIT and status messages preserve that field', () => {
+test('CPSContext keeps physical state separate while status preserves mode evidence', () => {
   const contextSource = readFileSync(new URL('../context/CPSContext.js', import.meta.url), 'utf8');
   assert.match(contextSource, /cpsId === 'cpslai2' \|\| cpsId === 'cpslai3' \? 'INIT' : operationMode/);
-  assert.match(contextSource, /isCpsLai2Status\s*\? \{ \.\.\.\(owner\?\.operationalData \|\| \{\}\) \}/);
+  assert.match(contextSource, /physicalOperationalState: data\?\.operationalState \?\? 'UNKNOWN'/);
   assert.match(contextSource, /operationalData: isCpsLai3Status\s*\? c\?\.operationalData/);
 });
 
@@ -182,10 +182,10 @@ test('successive real MQTT snapshots and interleaved status messages project one
   let telemetry = {};
   let internalState = 'Running';
   const cases = [
-    { mode: 'AUTOMATIC', values: [false, true, false], state: 'Running', expectedState: 'running', tone: 'status-running' },
-    { mode: 'MANUAL', values: [true, false, false], state: 'Stopped', expectedState: 'intervention', tone: 'status-intervention' },
-    { mode: 'STEP_BY_STEP', values: [false, false, true], state: 'Running', expectedState: 'maintenance', tone: 'status-maintenance' },
-    { mode: 'AUTOMATIC', values: [false, true, false], state: 'Stopped', expectedState: 'stopped', tone: 'status-stopped' },
+    { mode: 'AUTOMATIC', values: [false, true, false], state: 'Running', expectedState: 'unknown', tone: 'status-unknown' },
+    { mode: 'MANUAL', values: [true, false, false], state: 'Stopped', expectedState: 'unknown', tone: 'status-unknown' },
+    { mode: 'STEP_BY_STEP', values: [false, false, true], state: 'Running', expectedState: 'unknown', tone: 'status-unknown' },
+    { mode: 'AUTOMATIC', values: [false, true, false], state: 'Stopped', expectedState: 'unknown', tone: 'status-unknown' },
   ];
 
   for (let index = 0; index < cases.length; index += 1) {
@@ -274,5 +274,5 @@ test('PlayFase derives CPS-LAI-03 mode and state from the same latest telemetry 
   assert.match(playSource, /const cpsLai3ModeEvidence = isCpsLai3 \? telemetryData\?\.\[normalizedCpsId\] : null/);
   assert.match(playSource, /evidence: cpsLai3ModeEvidence/);
   assert.match(playSource, /modeEvidence: cpsLai3ModeEvidence/);
-  assert.match(playSource, /cpsLai3Mode\?\.operationMode \|\| 'INIT'/);
+  assert.match(playSource, /cpsLai3Mode\?\.valid === true \? cpsLai3Mode\.operationMode : 'UNKNOWN'/);
 });

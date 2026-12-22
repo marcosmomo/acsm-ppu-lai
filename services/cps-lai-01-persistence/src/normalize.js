@@ -99,7 +99,7 @@ export function normalizeMessage({ topic, payload: rawPayload, receivedAt = new 
       score: payload.health ?? payload.score ?? payload.current ?? null,
       communicationFresh: payload.communication?.dataFresh ?? payload.evidence?.communicationFresh ?? null,
       evidenceStatus: payload.evidence?.evidenceStatus ?? null,
-      calculatedAt: asDate(payload.timestamp) ?? record.receivedAt,
+      calculatedAt: asDate(payload.calculatedAt ?? payload.timestamp) ?? record.receivedAt,
     };
   } else if (topic === PPU_TOPIC) {
     const actorId = typeof payload.actor === 'string' ? payload.actor : payload.actor?.id ?? null;

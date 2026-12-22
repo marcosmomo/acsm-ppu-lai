@@ -100,6 +100,7 @@ export default function PlugFase() {
     unplugCPS,
     governanceProfiles = {},
     refreshGovernanceProfile,
+    createGovernanceProfileRevision,
     updateGovernanceProfile,
     approveGovernanceProfile,
     rejectGovernanceProfile,
@@ -129,10 +130,6 @@ export default function PlugFase() {
   const [playAuthorizations, setPlayAuthorizations] = useState({});
 
   const eligiblePlayCPS = Array.isArray(playPhaseCPS) ? playPhaseCPS : addedCPS;
-  const cpsNamesInPlay = useMemo(
-    () => new Set((eligiblePlayCPS || []).map((cps) => cps.nome)),
-    [eligiblePlayCPS]
-  );
   const cpsByName = useMemo(() => {
     const map = {};
     (availableCPS || []).forEach((cps) => {
@@ -177,36 +174,100 @@ export default function PlugFase() {
     [availableCPS, plugLifecycleEvents]
   );
 
+  const latestPlugSnapshotRef = useRef(null);
+
   useEffect(() => {
-    const controller = new AbortController();
-    fetch('/api/acsm/plug', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      cache: 'no-store',
-      signal: controller.signal,
-      body: JSON.stringify({
-        acsmId: acsmConfig?.id || 'acsm1',
-        timestamp: new Date().toISOString(),
-        operationallyLinked: eligiblePlayCPS.length,
-        assets: plugApiAssets,
-      }),
-    })
-      .then(async (response) => {
-        const data = await response.json().catch(() => null);
-        if (!response.ok) throw new Error(data?.error || `HTTP ${response.status}`);
-        const semanticResponse = await fetch('/api/acsm/plug', { method: 'GET', cache: 'no-store', signal: controller.signal });
-        const semanticState = await semanticResponse.json().catch(() => null);
-        setPlugProjectedAssets(Array.isArray(semanticState?.assets) ? semanticState.assets : (Array.isArray(data?.assets) ? data.assets : []));
-      })
-      .catch((error) => {
-        if (error?.name !== 'AbortError') console.warn('[ACSM PLUG] API synchronization failed:', error?.message || error);
-      });
-    return () => controller.abort();
+    latestPlugSnapshotRef.current = {
+      acsmId: acsmConfig?.id || 'acsm1',
+      operationallyLinked: eligiblePlayCPS.length,
+      assets: plugApiAssets,
+    };
   }, [
     acsmConfig?.id,
     eligiblePlayCPS.length,
     plugApiAssets,
   ]);
+
+  useEffect(() => {
+    let disposed = false;
+    let inFlight = false;
+    let lastSuccessfulSnapshot = null;
+    const controller = new AbortController();
+
+    const synchronizePlug = async () => {
+      if (disposed || inFlight) return;
+
+      const snapshot = latestPlugSnapshotRef.current;
+      if (!snapshot) return;
+
+      const signature = JSON.stringify(snapshot);
+      if (signature === lastSuccessfulSnapshot) return;
+
+      inFlight = true;
+
+      try {
+        const response = await fetch('/api/acsm/plug', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          cache: 'no-store',
+          signal: controller.signal,
+          body: JSON.stringify({
+            ...snapshot,
+            timestamp: new Date().toISOString(),
+          }),
+        });
+
+        const data = await response.json().catch(() => null);
+
+        if (!response.ok) {
+          throw new Error(data?.error || `HTTP ${response.status}`);
+        }
+
+        const semanticResponse = await fetch('/api/acsm/plug', {
+          method: 'GET',
+          cache: 'no-store',
+          signal: controller.signal,
+        });
+
+        const semanticState = await semanticResponse.json().catch(() => null);
+
+        if (!semanticResponse.ok) {
+          throw new Error(`HTTP ${semanticResponse.status}`);
+        }
+
+        if (!disposed) {
+          setPlugProjectedAssets(
+            Array.isArray(semanticState?.assets)
+              ? semanticState.assets
+              : Array.isArray(data?.assets)
+                ? data.assets
+                : []
+          );
+
+          lastSuccessfulSnapshot = signature;
+        }
+      } catch (error) {
+        if (!disposed && error?.name !== 'AbortError') {
+          console.warn(
+            '[ACSM PLUG] API synchronization failed:',
+            error?.message || error
+          );
+        }
+      } finally {
+        inFlight = false;
+      }
+    };
+
+    synchronizePlug();
+
+    const timerId = window.setInterval(synchronizePlug, 5000);
+
+    return () => {
+      disposed = true;
+      window.clearInterval(timerId);
+      controller.abort();
+    };
+  }, [acsmConfig?.id]);
 
   const loadPlugApiInspection = async () => {
     setPlugApiInspection((current) => ({ ...current, state: 'loading', error: null }));
@@ -411,7 +472,8 @@ export default function PlugFase() {
       if (!sameGovernanceIdentity(loaded, expected)) {
         throw new Error('Governance Profile identity does not match the active Plug cycle.');
       }
-      setGovernanceModal({ cps: { ...cps, id: cpsId, governanceProfile: loaded }, expectedProfile: loaded });
+      const reviewProfile = loaded.pendingRevision || loaded;
+      setGovernanceModal({ cps: { ...cps, id: cpsId, governanceProfile: loaded }, expectedProfile: reviewProfile });
     } catch (error) {
       setGovernancePanelError(error?.message || `Unable to load Governance Profile for ${cpsId}.`);
     } finally {
@@ -420,10 +482,42 @@ export default function PlugFase() {
   };
 
   const updateOpenGovernanceProfile = (profile) => {
-    setGovernanceModal((current) => current ? {
-      cps: { ...current.cps, governanceProfile: profile },
-      expectedProfile: profile,
-    } : current);
+    setGovernanceModal((current) => {
+      if (!current) return current;
+      const existing = current.cps?.governanceProfile;
+      if (profile?.revisionType === 'POLICY_REVISION') {
+        if (profile.status === 'PENDING_APPROVAL') {
+          return {
+            cps: { ...current.cps, governanceProfile: { ...existing, pendingRevision: profile } },
+            expectedProfile: profile,
+          };
+        }
+        if (profile.status === 'DENIED') {
+          const effective = { ...(existing || {}) };
+          delete effective.pendingRevision;
+          return { cps: { ...current.cps, governanceProfile: effective }, expectedProfile: effective };
+        }
+      }
+      return { cps: { ...current.cps, governanceProfile: profile }, expectedProfile: profile };
+    });
+  };
+
+  const handleCreateGovernanceRevision = async (cpsId, expectedProfile) => {
+    setGovernancePanelLoading(true);
+    setGovernancePanelError('');
+    try {
+      const revision = await createGovernanceProfileRevision?.(cpsId, expectedProfile);
+      if (!sameGovernanceIdentity(revision, expectedProfile) || revision?.status !== 'PENDING_APPROVAL') {
+        throw new Error('Created policy revision does not match the active Plug cycle.');
+      }
+      updateOpenGovernanceProfile(revision);
+      return revision;
+    } catch (error) {
+      setGovernancePanelError(error?.message || 'Unable to create Governance Policy Revision.');
+      throw error;
+    } finally {
+      setGovernancePanelLoading(false);
+    }
   };
 
   const handleSaveGovernance = async (cpsId, policies, expectedProfile) => {
@@ -435,10 +529,12 @@ export default function PlugFase() {
         throw new Error('Saved Governance Profile does not match the pending Plug cycle.');
       }
       updateOpenGovernanceProfile(profile);
-      setPlayAuthorizations((current) => ({
-        ...current,
-        [normalizeCpsKey(cpsId)]: { ok: false, reason: 'GOVERNANCE_APPROVAL_REQUIRED' },
-      }));
+      if (profile?.revisionType !== 'POLICY_REVISION') {
+        setPlayAuthorizations((current) => ({
+          ...current,
+          [normalizeCpsKey(cpsId)]: { ok: false, reason: 'GOVERNANCE_APPROVAL_REQUIRED' },
+        }));
+      }
       return profile;
     } catch (error) {
       setGovernancePanelError(error?.message || 'Unable to save Governance Profile changes.');
@@ -495,10 +591,12 @@ export default function PlugFase() {
         throw new Error('Denied Governance Profile does not match the active Plug cycle.');
       }
       updateOpenGovernanceProfile(profile);
-      setPlayAuthorizations((current) => ({
-        ...current,
-        [normalizeCpsKey(cpsId)]: { ok: false, reason: 'GOVERNANCE_APPROVAL_REQUIRED' },
-      }));
+      if (profile?.revisionType !== 'POLICY_REVISION') {
+        setPlayAuthorizations((current) => ({
+          ...current,
+          [normalizeCpsKey(cpsId)]: { ok: false, reason: 'GOVERNANCE_APPROVAL_REQUIRED' },
+        }));
+      }
     } catch (error) {
       setGovernancePanelError(error?.message || 'Unable to reject Governance Profile.');
     } finally {
@@ -513,12 +611,12 @@ export default function PlugFase() {
     if (!ok) setErrorMsg(`${cps.nome || cps.id}: Play was not authorized by the backend lifecycle gate.`);
   };
 
-  const handleUnplug = async (cps) => {
+  const handleUnplug = async (cps, expectedProfile = null) => {
     setErrorMsg('');
     setStatusMsg('');
     setUnpluggingCpsId(cps?.id || null);
     try {
-      const ok = await unplugCPS(cps?.id || cps?.cpsId);
+      const ok = await unplugCPS(cps?.id || cps?.cpsId, expectedProfile);
       if (!ok) throw new Error('ACSM did not complete the Unplug transition.');
       setPlayAuthorizations((current) => {
         const next = { ...current };
@@ -534,6 +632,19 @@ export default function PlugFase() {
     } finally {
       setUnpluggingCpsId(null);
     }
+  };
+
+  const handleCloseDeniedPlugCycle = async (cps, profile) => {
+    if (String(profile?.status || '').toUpperCase() !== 'DENIED' ||
+        !hasCompleteGovernanceIdentity(profile, cps?.id)) {
+      setErrorMsg('Plug cycle closure is available only for the active denied cycle with complete governance identity.');
+      return;
+    }
+    const confirmed = window.confirm(
+      `Close the denied Plug cycle for ${cps?.nome || cps?.id}? The DENIED decision will be preserved in history. A future Plug will create a new PENDING_APPROVAL profile.`
+    );
+    if (!confirmed) return;
+    await handleUnplug(cps, profile);
   };
 
   return (
@@ -634,7 +745,6 @@ export default function PlugFase() {
         {availableCPSNames.length ? (
           <div className="plug-asset-grid">
             {availableCPSNames.map((name) => {
-              const inPlay = cpsNamesInPlay.has(name);
               const cps = cpsByName[name] || null;
               const projectedAsset = plugProjectedAssets.find((asset) =>
                 normalizeCpsKey(asset?.cps?.cpsId || asset?.cps?.id) === normalizeCpsKey(cps?.id)
@@ -654,6 +764,8 @@ export default function PlugFase() {
               const governanceProfile = sameGovernanceIdentity(contextProfile, projectedProfile)
                 ? contextProfile
                 : projectedProfile || contextProfile;
+              const authoritativeProfile = projectedProfile || governanceProfile;
+              const inPlay = lifecyclePhase === 'play';
               const governanceGate = playAuthorizations[normalizeCpsKey(cps?.id)] || null;
               const governanceApproved = governancePermitsPlay({
                 registered: Boolean(cps?.id), profile: governanceProfile, gate: governanceGate,
@@ -681,10 +793,20 @@ export default function PlugFase() {
                       {inPlay ? (
                         <button
                           className="exit-btn ppu-action-button ppu-action-unplug"
-                          onClick={() => handleUnplug(cps)}
+                          onClick={() => handleUnplug(cps, authoritativeProfile)}
                           disabled={unpluggingCpsId === cps?.id}
                         >
                           {unpluggingCpsId === cps?.id ? 'Unplugging…' : 'Unplug'}
+                        </button>
+                      ) : lifecyclePhase === 'plug' &&
+                          String(governanceProfile?.status || '').toUpperCase() === 'DENIED' ? (
+                        <button
+                          className="exit-btn ppu-action-button ppu-action-unplug"
+                          onClick={() => handleCloseDeniedPlugCycle(cps, governanceProfile)}
+                          disabled={unpluggingCpsId === cps?.id || !hasCompleteGovernanceIdentity(governanceProfile, cps?.id)}
+                          title="Close this denied Plug cycle through the authorized Unplug lifecycle. The DENIED decision remains in history."
+                        >
+                          {unpluggingCpsId === cps?.id ? 'Closing…' : 'Close Plug Cycle'}
                         </button>
                       ) : lifecyclePhase === 'plug' ? (
                         <div className="plug-asset-card-action-group">
@@ -839,6 +961,7 @@ export default function PlugFase() {
               isLoading={governancePanelLoading}
               errorMessage={governancePanelError}
               onSave={handleSaveGovernance}
+              onCreateRevision={handleCreateGovernanceRevision}
               onApprove={handleApproveGovernance}
               onReject={handleRejectGovernance}
               onClose={() => setGovernanceModal(null)}

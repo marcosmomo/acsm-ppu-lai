@@ -65,7 +65,7 @@ test('HCM page renders the current cognitiveTrace stages without fabricating mis
     assert.ok(next > cursor, `${label} must appear in trace order`);
     cursor = next;
   }
-  assert.match(panel, /recorded \? 'RECORDED' : traceEpisodeOpen \? 'PENDING' : 'NOT_AVAILABLE'/);
+  assert.match(panel, /step\.status \|\| \(recorded \? 'RECORDED' : traceEpisodeOpen \? 'PENDING' : 'NOT_AVAILABLE'\)/);
   assert.match(panel, /details=\{step\.value\}/);
   assert.match(panel, /summaryFields=\{recorded \? traceSummaryFields\(step\.label, step\.value\) : \[\]\}/);
   assert.match(panel, /expanded=\{expandedTraceStep === step\.label\}/);

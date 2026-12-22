@@ -33,7 +33,33 @@ export async function startOperationalConsumer(config = loadConfig(), dependenci
     },
   };
   mqttOptions.properties = { sessionExpiryInterval: config.mqttSessionExpirySeconds };
+  //const client = mqttConnect(config.mqttUrl, mqttOptions);
+
+
+
   const client = mqttConnect(config.mqttUrl, mqttOptions);
+
+  // Ingestao de mensagens MQTT com QoS 0.
+  // QoS 1 e 2 continuam tratados por customHandleAcks.
+  client.on('message', (topic, payload, packet) => {
+    if (packet.qos !== 0) return;
+
+    ingestion.accept({
+      topic,
+      payload,
+      receivedAt: new Date(),
+      qos: packet.qos,
+      retain: packet.retain
+    }).catch((error) => {
+      console.error(
+        '[cpslai1-mongodb-ingestion]',
+        error.message
+      );
+    });
+  });
+
+
+  
 
   let resolveReady;
   let rejectReady;

@@ -9,6 +9,9 @@ export const dynamic = 'force-dynamic';
 const READ_TOPICS = [
   'cpslai1/#', 'cpslai2/#', 'cpslai3/#',
   'acsm/cpslai1/learning', 'acsm/cpslai2/learning', 'acsm/cpslai3/learning',
+  'acsm/cpslai1/reasoning',
+  'acsm/cpslai1/prediction',
+  'acsm/cpslai1/recommendation',
 ];
 
 function sameOrigin(request) {
@@ -50,7 +53,7 @@ async function loadBridgeCredentials() {
 export async function GET(request) {
   if (!sameOrigin(request)) return jsonError(403, 'same_origin_required');
   if (process.env.ACSM_LAI_MQTT_BRIDGE_ENABLED === 'false') return jsonError(503, 'mqtt_bridge_disabled');
-  const url = process.env.ACSM_LAI_MQTT_URL || 'mqtt://127.0.0.1:1885';
+  const url = process.env.ACSM_LAI_MQTT_URL || 'mqtt://127.0.0.1:1883';
   const credentials = await loadBridgeCredentials();
   if (!credentials) return jsonError(503, 'mqtt_bridge_credentials_missing');
 

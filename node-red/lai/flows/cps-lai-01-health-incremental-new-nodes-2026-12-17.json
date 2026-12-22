@@ -1,0 +1,66 @@
+﻿[
+    {
+        "id":  "cpslai1_evaluate_physical_health",
+        "type":  "function",
+        "z":  "c1a4b733ad3484b6",
+        "name":  "Evaluate Qualified Physical Health",
+        "func":  "// CPS-LAI-01 - event-oriented qualified physical Health (read-only evidence only)\nconst sample = msg.payload || {};\nconst field = sample.field;\nconst nowMs = Date.now();\nconst allowed = [\"PieceAtEntry\", \"PieceAtMiddle\", \"PieceAtExit\", \"SlideRetracted\", \"SlideExtended\"];\nif (!allowed.includes(field)) return null;\n\nconst latest = global.get(\"cpslai1_latest\") || {};\nconst evidence = latest[field];\nconst sampleMs = evidence \u0026\u0026 evidence.timestamp ? Date.parse(evidence.timestamp) : NaN;\nconst qualified = Boolean(\n    evidence \u0026\u0026 evidence.evidenceStatus === \"FIELD_VALIDATED\" \u0026\u0026\n    typeof evidence.value === \"boolean\" \u0026\u0026 Number.isFinite(sampleMs)\n);\nif (!qualified) return null;\n\nlet state = flow.get(\"cpslai1_health_state\") || {\n    schemaVersion: 1,\n    previous: {},\n    cycle: null,\n    processedEvidence: {},\n    lastEvidenceAt: null,\n    lastValidHealth: null,\n    currentAssessment: null,\n    observations: { slide: null, inconclusiveCycles: 0 }\n};\nif (!state.previous) state.previous = {};\nif (!state.processedEvidence) state.processedEvidence = {};\nif (!state.observations) state.observations = { slide: null, inconclusiveCycles: 0 };\n\nconst value = evidence.value;\nconst signature = field + \"|\" + evidence.timestamp + \"|\" + String(value);\nif (state.processedEvidence[signature]) return null;\nstate.processedEvidence[signature] = true;\nconst signatures = Object.keys(state.processedEvidence);\nif (signatures.length \u003e 256) {\n    state.processedEvidence = Object.fromEntries(signatures.slice(-128).map((key) =\u003e [key, true]));\n}\n\nconst hadPrevious = Object.prototype.hasOwnProperty.call(state.previous, field);\nconst previousValue = state.previous[field];\nstate.previous[field] = value;\nstate.lastEvidenceAt = evidence.timestamp;\n\nif (field === \"SlideRetracted\" || field === \"SlideExtended\") {\n    const retracted = latest.SlideRetracted;\n    const extended = latest.SlideExtended;\n    const retractedMs = retracted \u0026\u0026 retracted.timestamp ? Date.parse(retracted.timestamp) : NaN;\n    const extendedMs = extended \u0026\u0026 extended.timestamp ? Date.parse(extended.timestamp) : NaN;\n    const bothQualified = Boolean(\n        retracted \u0026\u0026 extended \u0026\u0026 retracted.evidenceStatus === \"FIELD_VALIDATED\" \u0026\u0026\n        extended.evidenceStatus === \"FIELD_VALIDATED\" \u0026\u0026\n        typeof retracted.value === \"boolean\" \u0026\u0026 typeof extended.value === \"boolean\" \u0026\u0026\n        Number.isFinite(retractedMs) \u0026\u0026 Number.isFinite(extendedMs)\n    );\n    state.observations.slide = {\n        observedAt: evidence.timestamp,\n        retracted: retracted ? retracted.value : null,\n        extended: extended ? extended.value : null,\n        bothQualified,\n        simultaneousTrueObserved: bothQualified \u0026\u0026 retracted.value === true \u0026\u0026 extended.value === true,\n        sampleSkewMs: bothQualified ? Math.abs(retractedMs - extendedMs) : null,\n        criterionState: \"OBSERVATION_ONLY\",\n        reason: \"PHYSICAL_EXCLUSIVITY_AND_ASYNCHRONOUS_CONFIRMATION_WINDOW_NOT_VALIDATED\"\n    };\n}\n\nconst rising = hadPrevious \u0026\u0026 previousValue === false \u0026\u0026 value === true;\nif (!rising) {\n    flow.set(\"cpslai1_health_state\", state);\n    return null;\n}\n\nif (field === \"PieceAtEntry\") {\n    if (state.cycle) state.observations.inconclusiveCycles = Number(state.observations.inconclusiveCycles || 0) + 1;\n    state.cycle = { entryAt: evidence.timestamp, entryMs: sampleMs, middleAt: null, middleMs: null };\n} else if (field === \"PieceAtMiddle\") {\n    if (state.cycle \u0026\u0026 sampleMs \u003e= state.cycle.entryMs) {\n        state.cycle.middleAt = evidence.timestamp;\n        state.cycle.middleMs = sampleMs;\n    }\n} else if (field === \"PieceAtExit\") {\n    const cycle = state.cycle;\n    if (cycle \u0026\u0026 Number.isFinite(cycle.entryMs) \u0026\u0026 Number.isFinite(cycle.middleMs) \u0026\u0026\n        cycle.entryMs \u003c= cycle.middleMs \u0026\u0026 cycle.middleMs \u003c= sampleMs \u0026\u0026 sampleMs \u003e cycle.entryMs) {\n        const evaluationId = [cycle.entryAt, cycle.middleAt, evidence.timestamp].join(\"|\");\n        if (state.lastEvaluationId !== evaluationId) {\n            const calculatedAt = new Date(nowMs).toISOString();\n            const criterion = {\n                id: \"QUALIFIED_PRODUCTIVE_SEQUENCE\",\n                state: \"CONFORMING\",\n                entryAt: cycle.entryAt,\n                middleAt: cycle.middleAt,\n                exitAt: evidence.timestamp,\n                cycleTimeMs: sampleMs - cycle.entryMs,\n                temporalChecks: { timestampsValid: true, positiveDuration: true, ordered: true }\n            };\n            const result = {\n                evaluationId,\n                score: 100,\n                healthState: \"QUALIFIED_HEALTHY\",\n                calculatedAt,\n                lastEvidenceAt: evidence.timestamp,\n                criteria: {\n                    evaluated: [criterion],\n                    conforming: [\"QUALIFIED_PRODUCTIVE_SEQUENCE\"],\n                    nonConforming: [],\n                    notEvaluated: [\n                        { id: \"SLIDE_POSITION_EXCLUSIVITY\", reason: \"PHYSICAL_RULE_NOT_YET_QUALIFIED\" }\n                    ],\n                    counts: { conforming: 1, evaluated: 1, nonConforming: 0, notEvaluated: 1 },\n                    coverage: { evaluated: 1, defined: 2, ratio: 0.5 }\n                }\n            };\n            state.currentAssessment = result;\n            state.lastValidHealth = {\n                score: result.score,\n                healthState: result.healthState,\n                calculatedAt: result.calculatedAt,\n                lastEvidenceAt: result.lastEvidenceAt,\n                evaluationId\n            };\n            state.lastEvaluationId = evaluationId;\n        }\n    } else {\n        state.observations.inconclusiveCycles = Number(state.observations.inconclusiveCycles || 0) + 1;\n    }\n    state.cycle = null;\n}\n\nflow.set(\"cpslai1_health_state\", state);\nreturn null;",
+        "outputs":  1,
+        "timeout":  0,
+        "noerr":  0,
+        "initialize":  "",
+        "finalize":  "",
+        "libs":  [
+
+                 ],
+        "x":  1390,
+        "y":  520,
+        "wires":  [
+                      [
+
+                      ]
+                  ]
+    },
+    {
+        "id":  "cpslai1_build_health_publication",
+        "type":  "function",
+        "z":  "c1a4b733ad3484b6",
+        "name":  "Build Qualified Physical Health Publication",
+        "func":  "// CPS-LAI-01 - availability watchdog and bounded Health publication\nconst nowMs = Date.now();\nconst nowIso = new Date(nowMs).toISOString();\nconst lastUpdateMs = Number(global.get(\"cpslai1_last_update_ms\") || 0);\nconst hasReceivedEvidence = lastUpdateMs \u003e 0;\nconst dataAgeMs = hasReceivedEvidence ? Math.max(0, nowMs - lastUpdateMs) : null;\nconst dataFresh = dataAgeMs !== null \u0026\u0026 dataAgeMs \u003c= 5000;\nconst opcUaStatus = flow.get(\"cpslai1_opcua_status\") || global.get(\"cpslai1_opcua_status\") || {};\nlet state = flow.get(\"cpslai1_health_state\") || null;\nconst lastValid = state \u0026\u0026 state.lastValidHealth ? state.lastValidHealth : null;\nconst assessment = state \u0026\u0026 state.currentAssessment ? state.currentAssessment : null;\nconst lastActivityMs = flow.get(\"cpslai1_last_physical_activity_ms\");\nconst inactivityThresholdMs = Number(flow.get(\"cpslai1_stopped_inactivity_threshold_ms\") || 5000);\nconst inactive = dataFresh \u0026\u0026 lastActivityMs !== null \u0026\u0026 Number.isFinite(Number(lastActivityMs)) \u0026\u0026\n    nowMs - Number(lastActivityMs) \u003e inactivityThresholdMs;\n\nlet score = null;\nlet healthState = \"INSUFFICIENT_EVIDENCE\";\nlet evaluationState = \"INSUFFICIENT_EVIDENCE\";\nlet calculatedAt = assessment ? assessment.calculatedAt : null;\nlet criteria = assessment ? assessment.criteria : {\n    evaluated: [], conforming: [], nonConforming: [],\n    notEvaluated: [\n        { id: \"QUALIFIED_PRODUCTIVE_SEQUENCE\", reason: \"NO_COMPLETE_QUALIFIED_SEQUENCE\" },\n        { id: \"SLIDE_POSITION_EXCLUSIVITY\", reason: \"PHYSICAL_RULE_NOT_YET_QUALIFIED\" }\n    ],\n    counts: { conforming: 0, evaluated: 0, nonConforming: 0, notEvaluated: 2 },\n    coverage: { evaluated: 0, defined: 2, ratio: 0 }\n};\n\nif (!hasReceivedEvidence) {\n    healthState = \"INSUFFICIENT_EVIDENCE\";\n    evaluationState = \"INSUFFICIENT_EVIDENCE\";\n    calculatedAt = null;\n} else if (!dataFresh) {\n    healthState = \"COMMUNICATION_LOST\";\n    evaluationState = \"UNAVAILABLE\";\n    calculatedAt = null;\n} else if (assessment) {\n    score = assessment.score;\n    healthState = inactive ? \"INACTIVE_HOLD\" : assessment.healthState;\n    evaluationState = inactive ? \"INACTIVE_HOLD\" : \"ACTIVE\";\n}\n\nconst payload = {\n    schemaVersion: \"1.0\",\n    cpsId: \"cpslai1\",\n    timestamp: nowIso,\n    calculatedAt,\n    lastEvidenceAt: state ? state.lastEvidenceAt : null,\n    lastValidAt: lastValid ? lastValid.calculatedAt : null,\n    healthType: \"QUALIFIED_PHYSICAL_OPERATIONAL_HEALTH\",\n    producerComponent: \"CPS_LAI_01_NODE_RED_ADAPTER\",\n    source: \"LOCAL_REAL_TIME_OPC_UA_PHYSICAL_EVIDENCE\",\n    method: \"UNWEIGHTED_QUALIFIED_PHYSICAL_CRITERIA_RATIO_V1\",\n    health: score,\n    current: score,\n    score,\n    healthState,\n    evaluationState,\n    criteria,\n    communication: { dataFresh, dataAgeMs, opcUaStatus },\n    evidence: {\n        evidenceStatus: !hasReceivedEvidence ? \"INSUFFICIENT_EVIDENCE\" : !dataFresh ? \"COMMUNICATION_LOSS_CONFIRMED\" : assessment ? \"QUALIFIED_PHYSICAL_EVIDENCE\" : \"INSUFFICIENT_EVIDENCE\",\n        validatedFields: [\"PieceAtEntry\", \"PieceAtMiddle\", \"PieceAtExit\", \"SlideRetracted\", \"SlideExtended\"],\n        lastEvaluationId: state ? state.lastEvaluationId || null : null,\n        activityState: inactive ? \"INACTIVE\" : dataFresh ? \"CURRENT\" : \"UNAVAILABLE\",\n        observations: state ? state.observations || null : null\n    },\n    lastValidHealth: lastValid\n};\n\nflow.set(\"cpslai1_health_payload\", payload);\nstate = state || { schemaVersion: 1 };\nconst slideObservation = payload.evidence \u0026\u0026 payload.evidence.observations\n    ? payload.evidence.observations.slide\n    : null;\nconst fingerprint = JSON.stringify({\n    score: payload.score,\n    healthState: payload.healthState,\n    evaluationState: payload.evaluationState,\n    dataFresh: payload.communication.dataFresh,\n    evaluationId: payload.evidence.lastEvaluationId,\n    criteria: payload.criteria,\n    slideObservation: slideObservation ? {\n        retracted: slideObservation.retracted,\n        extended: slideObservation.extended,\n        simultaneousTrueObserved: slideObservation.simultaneousTrueObserved,\n        criterionState: slideObservation.criterionState\n    } : null\n});\nconst changed = fingerprint !== state.lastPublishedFingerprint;\nconst heartbeatDue = !Number.isFinite(Number(state.lastPublishedAtMs)) || nowMs - Number(state.lastPublishedAtMs) \u003e= 30000;\nif (!changed \u0026\u0026 !heartbeatDue) {\n    flow.set(\"cpslai1_health_state\", state);\n    return null;\n}\nstate.lastPublishedFingerprint = fingerprint;\nstate.lastPublishedAtMs = nowMs;\nflow.set(\"cpslai1_health_state\", state);\nmsg.topic = \"cpslai1/health\";\nmsg.qos = 1;\nmsg.retain = true;\nmsg.payload = JSON.stringify(payload);\nreturn msg;",
+        "outputs":  1,
+        "timeout":  0,
+        "noerr":  0,
+        "initialize":  "",
+        "finalize":  "",
+        "libs":  [
+
+                 ],
+        "x":  1370,
+        "y":  880,
+        "wires":  [
+                      [
+                          "cpslai1_health_mqtt_out"
+                      ]
+                  ]
+    },
+    {
+        "id":  "cpslai1_health_mqtt_out",
+        "type":  "mqtt out",
+        "z":  "c1a4b733ad3484b6",
+        "name":  "MQTT cpslai1/health",
+        "topic":  "cpslai1/health",
+        "qos":  "1",
+        "retain":  "true",
+        "respTopic":  "",
+        "contentType":  "application/json",
+        "userProps":  "",
+        "correl":  "",
+        "expiry":  "",
+        "broker":  "acsm_mqtt_broker",
+        "x":  1720,
+        "y":  880,
+        "wires":  [
+
+                  ]
+    }
+]

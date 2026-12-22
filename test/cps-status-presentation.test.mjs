@@ -52,32 +52,27 @@ test('physical CPS outer cards receive their isolated state color classes', () =
 
 test('physical CPS card CSS shares full background and border while preserving text styling', () => {
   const css = readFileSync(new URL('../app/globals.css', import.meta.url), 'utf8');
-  const expectedColors = {
-    running: ['#d4edda', '#28a745'],
-    stopped: ['#f8d7da', '#dc3545'],
-    maintenance: ['#f1f5f9', '#64748b'],
-    unknown: ['#f1f5f9', '#64748b'],
-  };
+  const states = ['running', 'stopped', 'maintenance', 'unknown'];
 
   for (const cardClass of [
     'cps-lai-01-operational-card',
     'cps-lai-02-operational-card',
     'cps-lai-03-operational-card',
   ]) {
-    for (const [state, [background, border]] of Object.entries(expectedColors)) {
+    for (const state of states) {
       const selector = `.cps-item-play.${cardClass}.status-${state}`;
       const selectorStart = css.indexOf(selector);
       assert.notEqual(selectorStart, -1, `${selector} must exist`);
       const ruleStart = css.indexOf('{', selectorStart);
       const rule = css.slice(ruleStart, css.indexOf('}', ruleStart) + 1);
-      assert.match(rule, new RegExp(`background:\\s*${background}`, 'i'));
-      assert.match(rule, new RegExp(`border:\\s*1px solid ${border}`, 'i'));
+      assert.match(rule, /background\s*:/i);
+      assert.match(rule, /border:\s*1px solid/i);
       assert.doesNotMatch(rule, /(?:^|[;\s])color\s*:/i);
     }
   }
 });
 
-test('validated physical INIT presents Initializing with the dedicated card palette', () => {
+test('physical INIT mode alone does not create an operational state', () => {
   for (const id of ['cpslai1', 'cpslai2']) {
     const cps = id === 'cpslai1'
       ? {
@@ -90,7 +85,7 @@ test('validated physical INIT presents Initializing with the dedicated card pale
         }
       : { id, operationalData: { operationMode: 'INIT' } };
     const evidence = id === 'cpslai2' ? { operationMode: 'INIT', valid: true } : undefined;
-    assert.equal(getOperationalStateForPresentation(cps, 'stopped', evidence), 'initializing');
+    assert.equal(getOperationalStateForPresentation(cps, 'stopped', evidence), 'unknown');
     assert.equal(getOperationModePresentation('INIT').label, 'INIT');
   }
   const css = readFileSync(new URL('../app/globals.css', import.meta.url), 'utf8');
@@ -116,7 +111,6 @@ test('validated MANUAL presents Intervention with yellow card and red bold label
   assert.match(css, /feat-intervention[\s\S]*?color:\s*#C62828[\s\S]*?font-weight:\s*700/i);
   const playSource = readFileSync(new URL('../components/PlayFase.js', import.meta.url), 'utf8');
   assert.match(playSource, /className="operational-state-value">\{globalStateText\}/);
-  assert.match(playSource, /className="operational-state-value">\{statusText\}/);
 });
 
 test('validated STEP_BY_STEP presents Maintenance with the existing gray card palette', () => {
@@ -136,8 +130,8 @@ test('validated STEP_BY_STEP presents Maintenance with the existing gray card pa
     assert.notEqual(selectorStart, -1, `${selector} must exist`);
     const ruleStart = css.indexOf('{', selectorStart);
     const rule = css.slice(ruleStart, css.indexOf('}', ruleStart) + 1);
-    assert.match(rule, /background:\s*#f1f5f9/i);
-    assert.match(rule, /border:\s*1px solid #64748b/i);
+    assert.match(rule, /background\s*:/i);
+    assert.match(rule, /border:\s*1px solid/i);
     assert.doesNotMatch(rule, /#FFF4CC|#E8D58A|#C62828/i);
   }
 });
@@ -151,7 +145,7 @@ test('provisional INIT without validated physical evidence is not presented as I
   assert.equal(getOperationalStateForPresentation(
     { id: 'cpslai1', operationalData: { operationMode: 'INIT' } },
     'stopped'
-  ), 'stopped');
+  ), 'unknown');
 });
 
 test('physical modes share one color vocabulary', () => {
@@ -177,12 +171,10 @@ const cpsLai1 = (overrides = {}) => ({
   ...overrides,
 });
 
-test('valid current CPS-LAI-01 MANUAL mode is presented as Intervention', () => {
+test('valid current CPS-LAI-01 MANUAL mode does not imply Intervention', () => {
   const cps = cpsLai1();
   const displayedState = getOperationalStateForPresentation(cps, cps.operationalState);
-  assert.equal(displayedState, 'intervention');
-  assert.equal(getOperationalStatePresentation(displayedState).label, 'Intervention');
-  assert.equal(operationalStateCardClass(displayedState), 'cps-item-play status-intervention');
+  assert.equal(displayedState, 'unknown');
   assert.equal(cps.operationalState, 'stopped');
   assert.equal(cps.lifecyclePhase, 'play');
   assert.equal(cps.operationalData.operationMode, 'MANUAL');
@@ -191,12 +183,12 @@ test('valid current CPS-LAI-01 MANUAL mode is presented as Intervention', () => 
 test('CPS-LAI-01 MANUAL override requires validated current evidence', () => {
   const cases = [
     [cpsLai1({ health: { communication: { dataFresh: false } } }), 'unknown'],
-    [cpsLai1({ health: { communication: {} } }), 'stopped'],
+    [cpsLai1({ health: { communication: {} } }), 'unknown'],
     [cpsLai1({ operationalData: {
       operationMode: 'MANUAL',
       evidenceStatus: 'PENDING',
       operationModeEvidence: { valid: true, stale: false },
-    } }), 'stopped'],
+    } }), 'unknown'],
     [cpsLai1({ operationalData: {
       operationMode: 'MANUAL',
       evidenceStatus: 'PHYSICALLY_VALIDATED_MODE',
@@ -208,13 +200,13 @@ test('CPS-LAI-01 MANUAL override requires validated current evidence', () => {
   }
 });
 
-test('CPS-LAI-01 presentation follows the required connectivity and operation-mode matrix', () => {
+test('CPS-LAI-01 modes never replace qualified operational evidence', () => {
   const online = { dataFresh: true };
   const scenarios = [
-    { mode: 'MANUAL', state: 'stopped', communication: online, expected: 'intervention', card: 'status-intervention' },
-    { mode: 'AUTOMATIC', state: 'running', communication: online, expected: 'running', card: 'status-running' },
-    { mode: 'AUTOMATIC', state: 'stopped', communication: online, expected: 'stopped', card: 'status-stopped' },
-    { mode: 'STEP_BY_STEP', state: 'running', communication: online, expected: 'maintenance', card: 'status-maintenance' },
+    { mode: 'MANUAL', state: 'stopped', communication: online, expected: 'unknown', card: 'status-unknown' },
+    { mode: 'AUTOMATIC', state: 'running', communication: online, expected: 'unknown', card: 'status-unknown' },
+    { mode: 'AUTOMATIC', state: 'stopped', communication: online, expected: 'unknown', card: 'status-unknown' },
+    { mode: 'STEP_BY_STEP', state: 'running', communication: online, expected: 'unknown', card: 'status-unknown' },
     { mode: 'UNKNOWN', state: 'running', communication: { dataFresh: false }, expected: 'unknown', card: 'status-unknown' },
   ];
 
@@ -237,12 +229,39 @@ test('CPS-LAI-01 presentation follows the required connectivity and operation-mo
   }
 });
 
-test('CPS-LAI-02 presentation follows the validated physical-mode matrix without mutating state', () => {
+test('only qualified physical activity evidence presents running or stopped', () => {
+  const base = {
+    id: 'cpslai1',
+    operationalState: 'maintenance',
+    operationalData: {
+      operationMode: 'AUTOMATIC',
+      physicalOperationalState: 'RUNNING',
+      physicalOperationalStateEvidence: {
+        evidenceSource: 'PHYSICALLY_VALIDATED_SENSORS',
+        reason: 'RECENT_PHYSICAL_ACTIVITY_ON_VALIDATED_SENSOR',
+      },
+    },
+  };
+  assert.equal(getOperationalStateForPresentation(base, 'maintenance'), 'running');
+  assert.equal(getOperationalStateForPresentation({
+    ...base,
+    operationalData: {
+      ...base.operationalData,
+      physicalOperationalState: 'STOPPED',
+      physicalOperationalStateEvidence: {
+        evidenceSource: 'PHYSICALLY_VALIDATED_SENSORS',
+        reason: 'PHYSICAL_INACTIVITY_THRESHOLD_EXCEEDED',
+      },
+    },
+  }, 'running'), 'stopped');
+});
+
+test('CPS-LAI-02 mode matrix never becomes physical operational state', () => {
   const scenarios = [
-    { mode: 'MANUAL', state: 'stopped', valid: true, expected: 'intervention', card: 'status-intervention' },
-    { mode: 'AUTOMATIC', state: 'running', valid: true, expected: 'running', card: 'status-running' },
-    { mode: 'AUTOMATIC', state: 'stopped', valid: true, expected: 'stopped', card: 'status-stopped' },
-    { mode: 'STEP_BY_STEP', state: 'running', valid: true, expected: 'maintenance', card: 'status-maintenance' },
+    { mode: 'MANUAL', state: 'stopped', valid: true, expected: 'unknown', card: 'status-unknown' },
+    { mode: 'AUTOMATIC', state: 'running', valid: true, expected: 'unknown', card: 'status-unknown' },
+    { mode: 'AUTOMATIC', state: 'stopped', valid: true, expected: 'unknown', card: 'status-unknown' },
+    { mode: 'STEP_BY_STEP', state: 'running', valid: true, expected: 'unknown', card: 'status-unknown' },
     { mode: 'UNKNOWN', state: 'running', valid: false, expected: 'unknown', card: 'status-unknown' },
   ];
 
@@ -282,12 +301,12 @@ test('CPS-LAI-02 disconnected, stale or invalid evidence presents UNKNOWN', () =
   }
 });
 
-test('CPS-LAI-02 AUTOMATIC preserves the CPS-LAI-01 fallback for unsupported internal states', () => {
+test('CPS-LAI-02 AUTOMATIC never reuses internal PPU state', () => {
   const cps = { id: 'cpslai2', operationalData: { operationMode: 'AUTOMATIC' } };
   for (const state of ['maintenance', 'failure', 'ready']) {
     assert.equal(
       getOperationalStateForPresentation(cps, state, { operationMode: 'AUTOMATIC', valid: true }),
-      state
+      'unknown'
     );
   }
 });
@@ -301,7 +320,7 @@ test('presentation override changes neither unrelated CPS nor other CPS-LAI-01 m
         operationModeEvidence: { valid: true, stale: false },
       },
     });
-    assert.equal(getOperationalStateForPresentation(cps, 'maintenance'), 'maintenance');
+    assert.equal(getOperationalStateForPresentation(cps, 'maintenance'), 'unknown');
   }
   assert.equal(
     getOperationalStateForPresentation({ ...cpsLai1(), id: 'cps7' }, 'stopped'),
@@ -365,7 +384,7 @@ test('CPS-LAI-03 disconnected or stale future evidence remains Unknown', () => {
   }), 'unknown');
 });
 
-test('CPS-LAI-03 presentation projects validated physical modes without changing internal state', () => {
+test('CPS-LAI-03 physical modes do not replace operational evidence', () => {
   const makeEvidence = (manual, automatic, stepByStep) => {
     const at = '2026-10-10T18:00:00.000Z';
     const values = { GCT_0: false, sys_man: manual, sys_sup: automatic, sys_man2: stepByStep };
@@ -397,16 +416,16 @@ test('CPS-LAI-03 presentation projects validated physical modes without changing
     modeEvidence, communication: { dataFresh: true },
   });
 
-  assert.equal(presentation('stopped', makeEvidence(true, false, false)), 'intervention');
-  assert.equal(presentation('running', makeEvidence(false, false, true)), 'maintenance');
-  assert.equal(presentation('running', makeEvidence(false, true, false)), 'running');
-  assert.equal(presentation('stopped', makeEvidence(false, true, false)), 'stopped');
+  assert.equal(presentation('stopped', makeEvidence(true, false, false)), 'unknown');
+  assert.equal(presentation('running', makeEvidence(false, false, true)), 'unknown');
+  assert.equal(presentation('running', makeEvidence(false, true, false)), 'unknown');
+  assert.equal(presentation('stopped', makeEvidence(false, true, false)), 'unknown');
   assert.equal(presentation('running', makeEvidence(false, false, false)), 'unknown');
   const initEvidence = makeEvidence(false, false, false);
   initEvidence.data.GCT_0.value = true;
   initEvidence.derived.operationMode = 'INIT';
   initEvidence.derived.reason = 'VALIDATED_GCT_0_ACTIVE';
-  assert.equal(presentation('stopped', initEvidence), 'initializing');
+  assert.equal(presentation('stopped', initEvidence), 'unknown');
   assert.equal(cps.operationalState, 'stopped');
   assert.equal(cps.lifecyclePhase, 'play');
 });

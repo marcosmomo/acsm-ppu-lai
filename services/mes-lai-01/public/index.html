@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Experimental MES-LAI-01 read-only interface">
+  <title>MES-LAI-01 | Experimental Operations</title>
+  <link rel="stylesheet" href="/styles.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <div class="shell">
+    <aside class="sidebar">
+      <a class="brand" href="#overview" aria-label="MES-LAI-01 home">
+        <span class="brand-mark">M1</span>
+        <span><strong>MES-LAI-01</strong><small>Experimental node</small></span>
+      </a>
+      <nav aria-label="Primary navigation">
+        <a class="nav-link active" href="#overview" data-section="overview"><span>01</span>Overview</a>
+        <a class="nav-link" href="#orders" data-section="orders"><span>02</span>Production Orders</a>
+        <a class="nav-link" href="#data-space" data-section="data-space"><span>03</span>Data Space</a>
+        <a class="nav-link" href="#api" data-section="api"><span>04</span>API Resources</a>
+      </nav>
+      <div class="side-note"><span class="pulse"></span><div><b>Local service</b><small>127.0.0.1:3104</small></div></div>
+    </aside>
+
+    <main>
+      <header class="topbar">
+        <div><p class="eyebrow">ACSM-PPU-LAI / INDEPENDENT PARTICIPANT</p><h1 id="page-title">Overview</h1></div>
+        <div class="top-badges"><span class="badge warning">Experimental</span><span class="badge neutral">Read only</span><span class="badge auth-required" id="header-auth-state">Authentication required</span></div>
+      </header>
+
+      <section id="overview" class="page-section active" aria-labelledby="overview-title">
+        <div class="hero">
+          <div><p class="eyebrow">MANUFACTURING EXECUTION SYSTEM</p><h2 id="overview-title">MES-LAI-01</h2><p>Experimental federated participant for production order information.</p><button class="button hero-auth open-auth" type="button">Authenticate to view orders</button></div>
+          <div class="identity-card"><span class="identity-icon">M1</span><div><small>MES IDENTITY</small><strong id="identity-name">MES-LAI-01</strong><code id="identity-id">mes-lai-01</code></div></div>
+        </div>
+        <div class="metric-grid">
+          <article class="metric"><span>Service availability</span><strong id="service-status">Checking…</strong><small id="service-detail">Querying /api/status</small></article>
+          <article class="metric"><span>Production orders</span><strong id="order-count">—</strong><small>Existing API dataset</small></article>
+          <article class="metric"><span>Planned quantity</span><strong id="planned-total">—</strong><small>Total units</small></article>
+          <article class="metric"><span>Completed quantity</span><strong id="completed-total">—</strong><small>Total units</small></article>
+        </div>
+        <div class="overview-grid">
+          <article class="panel progress-panel"><div class="panel-head"><div><p class="eyebrow">AGGREGATE</p><h3>Global progress</h3></div><strong id="global-percent">—</strong></div><progress class="progress large aggregate" id="global-bar" value="0" max="100" aria-label="Global production progress"></progress><div class="progress-caption"><span id="global-completed">Authentication required</span><span id="global-remaining">— remaining</span></div></article>
+          <article class="panel"><div class="panel-head"><div><p class="eyebrow">DISTRIBUTION</p><h3>Orders by state</h3></div></div><div id="status-breakdown" class="status-breakdown"><p class="empty">Authenticate to calculate distribution.</p></div></article>
+        </div>
+        <div class="disclosure"><strong>Experimental scope</strong><span>Synthetic, deterministic data</span><span>Read-only API</span><span>Not an industrial MES</span></div>
+      </section>
+
+      <section id="orders" class="page-section" aria-labelledby="orders-title">
+        <div class="section-intro"><div><p class="eyebrow">PROTECTED RESOURCE</p><h2 id="orders-title">Production Orders</h2><p>Calculated live from the authenticated API response.</p></div><div class="auth-actions"><button class="button secondary open-auth" id="open-auth" type="button">Authenticate</button><div id="authenticated-actions" hidden><span class="valid-auth">Authenticated</span><button class="button ghost end-session" type="button">End local session</button></div></div></div>
+        <div id="orders-message" class="notice info">Enter your MES credential to load production orders. The credential remains only in page memory.</div>
+        <div class="filter-row" role="group" aria-label="Filter orders by status">
+          <button class="filter active" data-filter="all">All <span id="filter-all">0</span></button>
+          <button class="filter" data-filter="planned">Planned <span id="filter-planned">0</span></button>
+          <button class="filter" data-filter="in-progress">In progress <span id="filter-in-progress">0</span></button>
+          <button class="filter" data-filter="completed">Completed <span id="filter-completed">0</span></button>
+        </div>
+        <div class="table-wrap"><table><thead><tr><th>Production Order ID</th><th>Product</th><th>Planned Quantity</th><th>Completed Quantity</th><th>Remaining Quantity</th><th>Progress</th><th>Status</th><th>Due Date</th><th>Work Center</th></tr></thead><tbody id="orders-body"><tr><td colspan="9" class="table-empty">No authenticated data loaded.</td></tr></tbody></table></div>
+      </section>
+
+      <section id="data-space" class="page-section" aria-labelledby="data-space-title">
+        <div class="section-intro"><div><p class="eyebrow">FEDERATED CONTEXT</p><h2 id="data-space-title">Data Space</h2><p>Declared identity is shown separately from externally validated behavior.</p></div></div>
+        <div class="data-grid">
+          <article class="panel profile"><p class="eyebrow">PARTICIPANT PROFILE</p><dl><div><dt>Participant ID</dt><dd>mes-lai-01</dd></div><div><dt>Name</dt><dd>MES-LAI-01</dd></div><div><dt>Declared Role</dt><dd>federated-provider-consumer <span class="tag declared">Declared</span></dd></div><div><dt>Available Resource</dt><dd>production-orders</dd></div></dl></article>
+          <article class="panel evidence"><p class="eyebrow">VALIDATION EVIDENCE</p><div class="evidence-row"><div><strong>Federated registration</strong><small>No evidence exposed by this service</small></div><span class="tag unverified">Not verified</span></div><div class="evidence-row"><div><strong>Sidecar synchronization</strong><small>No evidence exposed by this service</small></div><span class="tag unverified">Not verified</span></div><div class="evidence-row"><div><strong>Federated connectivity</strong><small>No evidence exposed by this service</small></div><span class="tag unverified">Not verified</span></div></article>
+        </div>
+        <div class="notice warning"><strong>Evidence boundary:</strong> the declared role describes intended participation. This interface does not claim that registration, Sidecar synchronization, negotiation, discovery, or federated consumption has been validated.</div>
+      </section>
+
+      <section id="api" class="page-section" aria-labelledby="api-title">
+        <div class="section-intro"><div><p class="eyebrow">EXISTING CONTRACTS</p><h2 id="api-title">API Resources</h2><p>Inspect the JSON responses without exposing credentials or enabling writes.</p></div></div>
+        <div class="api-list">
+          <article class="endpoint"><div class="method">GET</div><div class="endpoint-main"><code>/api/status</code><p>Reports service identity, availability, port, mode, and available resource metadata.</p><div class="endpoint-meta"><span>Authentication: None</span><span>Mode: READ ONLY</span></div></div><button class="button secondary inspect" data-endpoint="/api/status">View JSON</button></article>
+          <article class="endpoint"><div class="method">GET</div><div class="endpoint-main"><code>/api/v1/production-orders</code><p>Returns the deterministic synthetic production-order collection.</p><div class="endpoint-meta"><span>Authentication: Bearer token required</span><span>Mode: READ ONLY</span></div></div><button class="button secondary inspect" data-endpoint="/api/v1/production-orders">View JSON</button></article>
+        </div>
+        <div id="json-viewer" class="json-viewer" hidden><div class="viewer-head"><strong id="viewer-title">JSON response</strong><button id="close-viewer" aria-label="Close JSON response">×</button></div><pre id="json-output"></pre></div>
+      </section>
+    </main>
+  </div>
+
+  <dialog id="auth-dialog">
+    <form id="auth-form" method="dialog">
+      <div class="dialog-head"><div><p class="eyebrow">LOCAL AUTHENTICATION</p><h2>Access protected data</h2></div><button type="button" id="close-auth" aria-label="Close">×</button></div>
+      <p>Provide the existing MES Bearer credential. It is held only in a JavaScript variable until this page is closed or you disconnect.</p>
+      <label for="credential">Bearer credential</label><input id="credential" name="credential" type="password" autocomplete="off" spellcheck="false" required placeholder="Enter credential">
+      <div id="auth-error" class="field-error" role="alert"></div>
+      <div class="dialog-actions"><button type="button" class="button ghost" id="disconnect">Clear credential</button><button type="submit" class="button primary">Authenticate & load</button></div>
+    </form>
+  </dialog>
+</body>
+</html>

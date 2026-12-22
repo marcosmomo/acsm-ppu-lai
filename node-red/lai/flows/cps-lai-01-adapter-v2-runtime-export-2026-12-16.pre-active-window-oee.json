@@ -1,0 +1,1655 @@
+[
+    {
+        "id":  "c1a4b733ad3484b6",
+        "type":  "tab",
+        "label":  "CPS-01-AdapterV2",
+        "disabled":  false,
+        "info":  "",
+        "env":  [
+                    {
+                        "name":  "CPSLAI1_OEE_DEMAND_CONTEXT",
+                        "value":  "UNCONFIGURED",
+                        "type":  "str"
+                    }
+                ]
+    },
+    {
+        "id":  "9be72a3cfbb8d4ec",
+        "type":  "comment",
+        "z":  "c1a4b733ad3484b6",
+        "name":  "1. AQUISIÇÃO OPC UA (somente leitura)",
+        "info":  "Leitura das tags físicas/operacionais do CPS-LAI-01.",
+        "x":  260,
+        "y":  160,
+        "wires":  [
+
+                  ]
+    },
+    {
+        "id":  "670934b9da1124e5",
+        "type":  "comment",
+        "z":  "c1a4b733ad3484b6",
+        "name":  "2. NORMALIZAÇÃO / MAPEAMENTO CPS",
+        "info":  "Converte as tags do PLC para nomes semânticos do CPS.",
+        "x":  940,
+        "y":  160,
+        "wires":  [
+
+                  ]
+    },
+    {
+        "id":  "76dbd283b6f9b5a6",
+        "type":  "comment",
+        "z":  "c1a4b733ad3484b6",
+        "name":  "3. PUBLICAÇÃO MQTT PARA ACSM",
+        "info":  "Publicação dos snapshots normalizados e das métricas produtivas parciais derivadas dos sensores validados.",
+        "x":  1340,
+        "y":  160,
+        "wires":  [
+
+                  ]
+    },
+    {
+        "id":  "7a76f3f3d0e33157",
+        "type":  "inject",
+        "z":  "c1a4b733ad3484b6",
+        "name":  "TESTE MANUAL - ler todas as tags",
+        "props":  [
+                      {
+                          "p":  "payload"
+                      },
+                      {
+                          "p":  "_cycleId",
+                          "v":  "",
+                          "vt":  "date"
+                      }
+                  ],
+        "repeat":  "",
+        "crontab":  "",
+        "once":  false,
+        "onceDelay":  0.1,
+        "topic":  "",
+        "payload":  "",
+        "payloadType":  "date",
+        "x":  150,
+        "y":  360,
+        "wires":  [
+                      [
+                          "0c1998637d5b8f55",
+                          "b377ca684ce57648",
+                          "8cc7a11da7f98024",
+                          "e7dab50f3c598c88",
+                          "1b9693b77beb5b7f",
+                          "d50d17a7fb3a1c98",
+                          "c6f6d42fc0350096",
+                          "1a9c1be5a7725988",
+                          "90629332a68382b1",
+                          "3a0cf79b78a093aa",
+                          "67dfdb0d52a55403",
+                          "7483d321c68d574e",
+                          "069213f4e6c25923",
+                          "4576b585867d285f",
+                          "23b2a367e7a41134",
+                          "0a03364d2adc6b9d",
+                          "e4214ca6b76c3be7",
+                          "49f7703c5d328cb2"
+                      ]
+                  ]
+    },
+    {
+        "id":  "fc0714d2e01e916d",
+        "type":  "inject",
+        "z":  "c1a4b733ad3484b6",
+        "name":  "CONTÍNUO 1 s - DIAGNÓSTICO",
+        "props":  [
+                      {
+                          "p":  "payload"
+                      },
+                      {
+                          "p":  "_cycleId",
+                          "v":  "",
+                          "vt":  "date"
+                      }
+                  ],
+        "repeat":  "1",
+        "crontab":  "",
+        "once":  false,
+        "onceDelay":  0.1,
+        "topic":  "",
+        "payload":  "",
+        "payloadType":  "date",
+        "x":  230,
+        "y":  220,
+        "wires":  [
+                      [
+                          "0c1998637d5b8f55",
+                          "b377ca684ce57648",
+                          "8cc7a11da7f98024",
+                          "e7dab50f3c598c88",
+                          "1b9693b77beb5b7f",
+                          "d50d17a7fb3a1c98",
+                          "c6f6d42fc0350096",
+                          "1a9c1be5a7725988",
+                          "90629332a68382b1",
+                          "3a0cf79b78a093aa",
+                          "67dfdb0d52a55403",
+                          "7483d321c68d574e",
+                          "069213f4e6c25923",
+                          "4576b585867d285f",
+                          "23b2a367e7a41134",
+                          "0a03364d2adc6b9d",
+                          "e4214ca6b76c3be7",
+                          "49f7703c5d328cb2"
+                      ]
+                  ]
+    },
+    {
+        "id":  "e239de744a2f698e",
+        "type":  "comment",
+        "z":  "c1a4b733ad3484b6",
+        "name":  "PRODUÇÃO: OPC UA subscription (G1BG1/G1BG2/G1BG3) → Normalize → Derive Production Metrics",
+        "info":  "Este ramo substitui o polling de 250 ms dos três sensores produtivos.\nO servidor OPC UA envia alterações dos monitored items ao adapter.\nNenhuma escrita é realizada no CLP.",
+        "x":  580,
+        "y":  80,
+        "wires":  [
+
+                  ]
+    },
+    {
+        "id":  "a31b972a3d90e6d0",
+        "type":  "inject",
+        "z":  "c1a4b733ad3484b6",
+        "name":  "START PRODUCTION SUBSCRIPTIONS",
+        "props":  [
+                      {
+                          "p":  "payload"
+                      }
+                  ],
+        "repeat":  "",
+        "crontab":  "",
+        "once":  true,
+        "onceDelay":  1,
+        "topic":  "",
+        "payload":  "",
+        "payloadType":  "date",
+        "x":  180,
+        "y":  260,
+        "wires":  [
+                      [
+                          "87358db0c069e193"
+                      ]
+                  ]
+    },
+    {
+        "id":  "87358db0c069e193",
+        "type":  "function",
+        "z":  "c1a4b733ad3484b6",
+        "name":  "Build Production Subscriptions",
+        "func":  "// CPS-LAI-01 - production sensors only (read-only OPC UA subscription)\nconst tags = [\n    {\n        tag: \"G1BG1\",\n        field: \"PieceAtExit\",\n        nodeId: \u0027ns=3;s=\"G1BG1\"\u0027,\n        dataType: \"Boolean\"\n    },\n    {\n        tag: \"G1BG2\",\n        field: \"PieceAtMiddle\",\n        nodeId: \u0027ns=3;s=\"G1BG2\"\u0027,\n        dataType: \"Boolean\"\n    },\n    {\n        tag: \"G1BG3\",\n        field: \"PieceAtEntry\",\n        nodeId: \u0027ns=3;s=\"G1BG3\"\u0027,\n        dataType: \"Boolean\"\n    }\n];\n\n// One message per monitored item.\n// No PLC write is performed.\nreturn [\n    tags.map(t =\u003e ({\n        ...msg,\n        topic: t.nodeId,\n        datatype: t.dataType,\n        productionSubscription: true,\n        tagMetadata: t\n    }))\n];",
+        "outputs":  1,
+        "timeout":  0,
+        "noerr":  0,
+        "initialize":  "",
+        "finalize":  "",
+        "libs":  [
+
+                 ],
+        "x":  560,
+        "y":  180,
+        "wires":  [
+                      [
+                          "90c2f145dc2428e0"
+                      ]
+                  ]
+    },
+    {
+        "id":  "90c2f145dc2428e0",
+        "type":  "OpcUa-Client",
+        "z":  "c1a4b733ad3484b6",
+        "endpoint":  "cpslai1_opc_endpoint",
+        "action":  "subscribe",
+        "deadbandtype":  "a",
+        "deadbandvalue":  0,
+        "time":  100,
+        "timeUnit":  "ms",
+        "certificate":  "n",
+        "localfile":  "",
+        "localkeyfile":  "",
+        "securitymode":  "None",
+        "securitypolicy":  "None",
+        "useTransport":  false,
+        "maxChunkCount":  1,
+        "maxMessageSize":  8192,
+        "receiveBufferSize":  8192,
+        "sendBufferSize":  8192,
+        "setstatusandtime":  true,
+        "keepsessionalive":  true,
+        "name":  "PRODUCTION SUBSCRIBE READ ONLY 100 ms",
+        "applicationName":  "",
+        "applicationUri":  "",
+        "x":  930,
+        "y":  240,
+        "wires":  [
+                      [
+                          "6c47c069dc94d297",
+                          "5d222807da967e7f"
+                      ],
+                      [
+                          "af3f4d94e8d69250"
+                      ],
+                      [
+                          "af3f4d94e8d69250"
+                      ]
+                  ]
+    },
+    {
+        "id":  "0c1998637d5b8f55",
+        "type":  "OpcUa-Item",
+        "z":  "c1a4b733ad3484b6",
+        "item":  "ns=3;s=\"G1BG1\"",
+        "datatype":  "opcua.DataType.Boolean",
+        "value":  "",
+        "name":  "G1BG1 → PieceAtExit [%I0.0] [manual read only]",
+        "x":  530,
+        "y":  280,
+        "wires":  [
+                      [
+                          "ca745d6c5ea76f12"
+                      ]
+                  ]
+    },
+    {
+        "id":  "b377ca684ce57648",
+        "type":  "OpcUa-Item",
+        "z":  "c1a4b733ad3484b6",
+        "item":  "ns=3;s=\"G1BG2\"",
+        "datatype":  "opcua.DataType.Boolean",
+        "value":  "",
+        "name":  "G1BG2 → PieceAtMiddle [%I0.1] [manual read only]",
+        "x":  530,
+        "y":  320,
+        "wires":  [
+                      [
+                          "ca745d6c5ea76f12"
+                      ]
+                  ]
+    },
+    {
+        "id":  "8cc7a11da7f98024",
+        "type":  "OpcUa-Item",
+        "z":  "c1a4b733ad3484b6",
+        "item":  "ns=3;s=\"G1BG3\"",
+        "datatype":  "opcua.DataType.Boolean",
+        "value":  "",
+        "name":  "G1BG3 → PieceAtEntry [%I0.2] [manual read only]",
+        "x":  530,
+        "y":  360,
+        "wires":  [
+                      [
+                          "ca745d6c5ea76f12"
+                      ]
+                  ]
+    },
+    {
+        "id":  "e7dab50f3c598c88",
+        "type":  "OpcUa-Item",
+        "z":  "c1a4b733ad3484b6",
+        "item":  "ns=3;s=\"C2BG1\"",
+        "datatype":  "opcua.DataType.Boolean",
+        "value":  "",
+        "name":  "C2BG1 → SlideRetracted [%I0.4]",
+        "x":  530,
+        "y":  400,
+        "wires":  [
+                      [
+                          "ca745d6c5ea76f12"
+                      ]
+                  ]
+    },
+    {
+        "id":  "1b9693b77beb5b7f",
+        "type":  "OpcUa-Item",
+        "z":  "c1a4b733ad3484b6",
+        "item":  "ns=3;s=\"C2BG2\"",
+        "datatype":  "opcua.DataType.Boolean",
+        "value":  "",
+        "name":  "C2BG2 → SlideExtended [%I0.5]",
+        "x":  530,
+        "y":  440,
+        "wires":  [
+                      [
+                          "ca745d6c5ea76f12"
+                      ]
+                  ]
+    },
+    {
+        "id":  "d50d17a7fb3a1c98",
+        "type":  "OpcUa-Item",
+        "z":  "c1a4b733ad3484b6",
+        "item":  "ns=3;s=\"C2BG3\"",
+        "datatype":  "opcua.DataType.Boolean",
+        "value":  "",
+        "name":  "C2BG3 → MagazineFeedSensor [%I0.6]",
+        "x":  530,
+        "y":  480,
+        "wires":  [
+                      [
+                          "ca745d6c5ea76f12"
+                      ]
+                  ]
+    },
+    {
+        "id":  "c6f6d42fc0350096",
+        "type":  "OpcUa-Item",
+        "z":  "c1a4b733ad3484b6",
+        "item":  "ns=3;s=\"SF5\"",
+        "datatype":  "opcua.DataType.Boolean",
+        "value":  "",
+        "name":  "SF5 → EmergencyStopInput [%I1.5]",
+        "x":  530,
+        "y":  520,
+        "wires":  [
+                      [
+                          "ca745d6c5ea76f12"
+                      ]
+                  ]
+    },
+    {
+        "id":  "1a9c1be5a7725988",
+        "type":  "OpcUa-Item",
+        "z":  "c1a4b733ad3484b6",
+        "item":  "ns=3;s=\"xMEnAuto\"",
+        "datatype":  "opcua.DataType.Boolean",
+        "value":  "",
+        "name":  "xMEnAuto → AutoEnabled [%M400.7]",
+        "x":  530,
+        "y":  560,
+        "wires":  [
+                      [
+                          "ca745d6c5ea76f12"
+                      ]
+                  ]
+    },
+    {
+        "id":  "90629332a68382b1",
+        "type":  "OpcUa-Item",
+        "z":  "c1a4b733ad3484b6",
+        "item":  "ns=3;s=\"xMStartProcess\"",
+        "datatype":  "opcua.DataType.Boolean",
+        "value":  "",
+        "name":  "xMStartProcess → StartProcess [%M300.2]",
+        "x":  530,
+        "y":  600,
+        "wires":  [
+                      [
+                          "ca745d6c5ea76f12"
+                      ]
+                  ]
+    },
+    {
+        "id":  "3a0cf79b78a093aa",
+        "type":  "OpcUa-Item",
+        "z":  "c1a4b733ad3484b6",
+        "item":  "ns=3;s=\"xMProcessBusy\"",
+        "datatype":  "opcua.DataType.Boolean",
+        "value":  "",
+        "name":  "xMProcessBusy → ProcessBusy [%M300.1]",
+        "x":  530,
+        "y":  640,
+        "wires":  [
+                      [
+                          "ca745d6c5ea76f12"
+                      ]
+                  ]
+    },
+    {
+        "id":  "67dfdb0d52a55403",
+        "type":  "OpcUa-Item",
+        "z":  "c1a4b733ad3484b6",
+        "item":  "ns=3;s=\"ALARMS\"",
+        "datatype":  "opcua.DataType.Boolean",
+        "value":  "",
+        "name":  "ALARMS → AlarmSignal [%M75.4]",
+        "x":  530,
+        "y":  680,
+        "wires":  [
+                      [
+                          "ca745d6c5ea76f12"
+                      ]
+                  ]
+    },
+    {
+        "id":  "ca745d6c5ea76f12",
+        "type":  "OpcUa-Client",
+        "z":  "c1a4b733ad3484b6",
+        "endpoint":  "cpslai1_opc_endpoint",
+        "action":  "read",
+        "deadbandtype":  "a",
+        "deadbandvalue":  0,
+        "time":  1,
+        "timeUnit":  "s",
+        "certificate":  "n",
+        "localfile":  "",
+        "localkeyfile":  "",
+        "securitymode":  "None",
+        "securitypolicy":  "None",
+        "useTransport":  false,
+        "maxChunkCount":  1,
+        "maxMessageSize":  8192,
+        "receiveBufferSize":  8192,
+        "sendBufferSize":  8192,
+        "setstatusandtime":  true,
+        "keepsessionalive":  true,
+        "name":  "CPS-LAI-01 OPC UA READ",
+        "applicationName":  "",
+        "applicationUri":  "",
+        "x":  880,
+        "y":  400,
+        "wires":  [
+                      [
+                          "6c47c069dc94d297",
+                          "5d222807da967e7f"
+                      ],
+                      [
+                          "af3f4d94e8d69250"
+                      ],
+                      [
+                          "af3f4d94e8d69250"
+                      ]
+                  ]
+    },
+    {
+        "id":  "6c47c069dc94d297",
+        "type":  "function",
+        "z":  "c1a4b733ad3484b6",
+        "name":  "Normalize + cache sample",
+        "func":  "// ============================================================\n// CPS-LAI-01\n// Normalize + cache sample\n//\n// Entrada esperada do OPC UA:\n//   msg.topic   = ns=3;s=\"G1BG1\"\n//   msg.payload = true / false\n//\n// Saída normalizada:\n//   msg.payload = {\n//      cpsId,\n//      field,\n//      tag,\n//      nodeId,\n//      logicalAddress,\n//      dataType,\n//      value,\n//      timestamp\n//   }\n//\n// Cache compartilhado:\n//   global.cpslai1_latest\n//   global.cpslai1_last_update_ms\n// ============================================================\n\n\n// ------------------------------------------------------------\n// 1. Mapeamento PLC → modelo semântico do CPS\n// ------------------------------------------------------------\n\nconst FIELD_BY_TAG = {\n\n    G1BG1: {\n        field: \"PieceAtExit\",\n        logicalAddress: \"%I0.0\",\n        dataType: \"Boolean\",\n        evidenceStatus: \"FIELD_VALIDATED\"\n    },\n\n    G1BG2: {\n        field: \"PieceAtMiddle\",\n        logicalAddress: \"%I0.1\",\n        dataType: \"Boolean\",\n        evidenceStatus: \"FIELD_VALIDATED\"\n    },\n\n    G1BG3: {\n        field: \"PieceAtEntry\",\n        logicalAddress: \"%I0.2\",\n        dataType: \"Boolean\",\n        evidenceStatus: \"FIELD_VALIDATED\"\n    },\n\n    C2BG1: {\n        field: \"SlideRetracted\",\n        logicalAddress: \"%I0.4\",\n        dataType: \"Boolean\",\n        evidenceStatus: \"FIELD_VALIDATED\"\n    },\n\n    C2BG2: {\n        field: \"SlideExtended\",\n        logicalAddress: \"%I0.5\",\n        dataType: \"Boolean\",\n        evidenceStatus: \"FIELD_VALIDATED\"\n    },\n\n    C2BG3: {\n        field: \"MagazineFeedSensor\",\n        logicalAddress: \"%I0.6\",\n        dataType: \"Boolean\",\n        evidenceStatus: \"SEMANTIC_VALIDATION_PENDING\"\n    },\n\n    // Mantidas para aquisição/diagnóstico.\n    // Não devem determinar estado operacional neste momento.\n    SF5: {\n        field: \"EmergencyStopInputCandidate\",\n        logicalAddress: \"%I1.5\",\n        dataType: \"Boolean\",\n        evidenceStatus: \"SEMANTIC_VALIDATION_PENDING\"\n    },\n\n    xMEnAuto: {\n        field: \"AutoEnabledCandidate\",\n        logicalAddress: \"%M400.7\",\n        dataType: \"Boolean\",\n        evidenceStatus: \"SEMANTIC_VALIDATION_PENDING\"\n    },\n\n    xMStartProcess: {\n        field: \"StartProcessCandidate\",\n        logicalAddress: \"%M300.2\",\n        dataType: \"Boolean\",\n        evidenceStatus: \"SEMANTIC_VALIDATION_PENDING\"\n    },\n\n    xMProcessBusy: {\n        field: \"ProcessBusyCandidate\",\n        logicalAddress: \"%M300.1\",\n        dataType: \"Boolean\",\n        evidenceStatus: \"SEMANTIC_NOT_VALIDATED\"\n    },\n\n    ALARMS: {\n        field: \"AlarmSignal\",\n        logicalAddress: \"%M75.4\",\n        dataType: \"Boolean\",\n        evidenceStatus: \"TECHNICALLY_VALIDATED\"\n    },\n\n    // Tags de modo/estado validadas em campo (03/10/2026).\n    // IMPORTANTE: somente os marcadores explicitamente validados\n    // participam da derivação de operationMode.\n    sys_res: {\n        field: \"SysResSignal\",\n        logicalAddress: null,\n        dataType: \"Boolean\",\n        evidenceStatus: \"TECHNICALLY_VALIDATED\"\n    },\n\n    sys_man: {\n        field: \"ManualModeSignal\",\n        logicalAddress: null,\n        dataType: \"Boolean\",\n        evidenceStatus: \"PHYSICALLY_VALIDATED_MODE_MARKER\"\n    },\n\n    man_step_1: {\n        field: \"StepByStepModeSignal\",\n        logicalAddress: null,\n        dataType: \"Boolean\",\n        evidenceStatus: \"PHYSICALLY_VALIDATED_MODE_MARKER\"\n    },\n\n    sup_step_0: {\n        field: \"AutomaticSupervisorStep0\",\n        logicalAddress: null,\n        dataType: \"Boolean\",\n        evidenceStatus: \"PHYSICALLY_OBSERVED_INTERNAL_STATE\"\n    },\n\n    sup_step_1: {\n        field: \"AutomaticModeSignal\",\n        logicalAddress: null,\n        dataType: \"Boolean\",\n        evidenceStatus: \"PHYSICALLY_VALIDATED_MODE_MARKER\"\n    },\n\n    GCT_0: {\n        field: \"InitModeSignal\",\n        logicalAddress: null,\n        dataType: \"Boolean\",\n        evidenceStatus: \"PHYSICALLY_VALIDATED_MODE_MARKER\"\n    },\n\n    GCT_4: {\n        field: \"GCT4State\",\n        logicalAddress: null,\n        dataType: \"Boolean\",\n        evidenceStatus: \"PHYSICALLY_OBSERVED_INTERNAL_STATE\"\n    }\n};\n\n// ------------------------------------------------------------\n// 2. Normalizar NodeId recebido\n// ------------------------------------------------------------\n\nconst rawTopic = String(msg.topic || \"\").trim();\n\n// Remove eventual complemento ;datatype=...\nconst nodeId = rawTopic.split(\";datatype=\")[0].trim();\n\n\n// ------------------------------------------------------------\n// 3. Extrair nome simbólico da tag\n//\n// Aceita:\n//\n// ns=3;s=\"G1BG1\"\n// ns=3;s=G1BG1\n// ------------------------------------------------------------\n\nconst match = nodeId.match(/s=(?:\"([^\"]+)\"|([^;]+))$/);\n\nif (!match) {\n    node.warn(\n        \"NodeId OPC UA em formato não reconhecido: \" + nodeId\n    );\n    return null;\n}\n\nconst tag = match[1] || match[2];\n\n\n// ------------------------------------------------------------\n// 4. Encontrar definição semântica\n// ------------------------------------------------------------\n\nconst meta = FIELD_BY_TAG[tag];\n\nif (!meta) {\n    node.warn(\n        \"NodeId OPC UA não mapeado: \" +\n        nodeId +\n        \" | tag=\" +\n        tag\n    );\n\n    return null;\n}\n\n\n// ------------------------------------------------------------\n// 5. Rejeitar leitura nula\n// ------------------------------------------------------------\n\nif (\n    msg.payload === null ||\n    msg.payload === undefined\n) {\n    node.warn(\n        \"Leitura OPC UA inválida/null para \" +\n        tag +\n        \" | \" +\n        nodeId\n    );\n\n    return null;\n}\n\n\n// ------------------------------------------------------------\n// 6. Rejeitar StatusCode OPC UA ruim\n//\n// Nas leituras válidas observadas:\n// statusCode.value = 0\n//\n// Se statusCode não existir, a leitura continua sendo aceita.\n// ------------------------------------------------------------\n\nif (\n    msg.statusCode \u0026\u0026\n    typeof msg.statusCode === \"object\" \u0026\u0026\n    typeof msg.statusCode.value === \"number\" \u0026\u0026\n    msg.statusCode.value !== 0\n) {\n    node.warn(\n        \"Leitura OPC UA rejeitada por StatusCode: \" +\n        tag +\n        \" | code=\" +\n        msg.statusCode.value\n    );\n\n    return null;\n}\n\n\n// ------------------------------------------------------------\n// 7. Extrair valor\n// ------------------------------------------------------------\n\nlet value = msg.payload;\n\n// Compatibilidade caso alguma versão do nó OPC UA\n// entregue o valor encapsulado em objeto.\nif (\n    value !== null \u0026\u0026\n    typeof value === \"object\" \u0026\u0026\n    Object.prototype.hasOwnProperty.call(value, \"value\")\n) {\n    value = value.value;\n\n    if (\n        value !== null \u0026\u0026\n        typeof value === \"object\" \u0026\u0026\n        Object.prototype.hasOwnProperty.call(value, \"value\")\n    ) {\n        value = value.value;\n    }\n}\n\n\n// ------------------------------------------------------------\n// 8. Garantir Boolean para as tags atuais\n// ------------------------------------------------------------\n\nif (meta.dataType === \"Boolean\") {\n\n    if (value === true || value === false) {\n        // já está correto\n\n    } else if (value === 1 || value === \"1\") {\n        value = true;\n\n    } else if (value === 0 || value === \"0\") {\n        value = false;\n\n    } else if (\n        typeof value === \"string\" \u0026\u0026\n        value.toLowerCase() === \"true\"\n    ) {\n        value = true;\n\n    } else if (\n        typeof value === \"string\" \u0026\u0026\n        value.toLowerCase() === \"false\"\n    ) {\n        value = false;\n\n    } else {\n        node.warn(\n            \"Valor Boolean inesperado para \" +\n            tag +\n            \": \" +\n            JSON.stringify(value)\n        );\n\n        return null;\n    }\n}\n\n\n// ------------------------------------------------------------\n// 9. Timestamp de aquisição pelo adapter\n// ------------------------------------------------------------\n\nconst nowMs = Date.now();\nconst nowIso = new Date(nowMs).toISOString();\n\n// ------------------------------------------------------------\n// 9A. Evidência de atividade física\n//\n// Somente mudanças nos cinco sensores fisicamente validados\n// atualizam o relógio de atividade. A primeira leitura de cada\n// sensor estabelece baseline e NÃO é contada como atividade.\n//\n// Isso evita inferir RUNNING a partir de tags internas não\n// validadas e preserva a separação:\n// operationMode != operationalState.\n// ------------------------------------------------------------\nconst PHYSICAL_ACTIVITY_FIELDS = [\n    \"PieceAtEntry\",\n    \"PieceAtMiddle\",\n    \"PieceAtExit\",\n    \"SlideRetracted\",\n    \"SlideExtended\"\n];\n\nif (PHYSICAL_ACTIVITY_FIELDS.includes(meta.field)) {\n    let previousActivityValues =\n        flow.get(\"cpslai1_physical_activity_values\") || {};\n\n    const hadPrevious =\n        Object.prototype.hasOwnProperty.call(\n            previousActivityValues,\n            meta.field\n        );\n\n    const previousValue =\n        previousActivityValues[meta.field];\n\n    if (hadPrevious \u0026\u0026 previousValue !== value) {\n        flow.set(\n            \"cpslai1_last_physical_activity_ms\",\n            nowMs\n        );\n\n        flow.set(\n            \"cpslai1_last_physical_activity_field\",\n            meta.field\n        );\n\n        flow.set(\n            \"cpslai1_last_physical_activity_tag\",\n            tag\n        );\n    }\n\n    previousActivityValues[meta.field] = value;\n\n    flow.set(\n        \"cpslai1_physical_activity_values\",\n        previousActivityValues\n    );\n}\n\n\n// ------------------------------------------------------------\n// 10. Recuperar cache GLOBAL\n// ------------------------------------------------------------\n\nlet latest = global.get(\"cpslai1_latest\");\n\nif (\n    !latest ||\n    typeof latest !== \"object\" ||\n    Array.isArray(latest)\n) {\n    latest = {};\n}\n\n\n// ------------------------------------------------------------\n// 11. Atualizar apenas o campo recebido\n// ------------------------------------------------------------\n\nlatest[meta.field] = {\n\n    value: value,\n\n    tag: tag,\n\n    nodeId: nodeId,\n\n    logicalAddress: meta.logicalAddress,\n\n    dataType: meta.dataType,\n\n    evidenceStatus: meta.evidenceStatus,\n\n    timestamp: nowIso,\n\n    sourceTimestamp:\n        msg.sourceTimestamp || null,\n\n    serverTimestamp:\n        msg.serverTimestamp || null\n};\n\n// ------------------------------------------------------------\n// 12. Persistir cache GLOBAL\n// ------------------------------------------------------------\n\nglobal.set(\n    \"cpslai1_latest\",\n    latest\n);\n\nglobal.set(\n    \"cpslai1_last_update_ms\",\n    nowMs\n);\n\n\n// ------------------------------------------------------------\n// 13. Saída normalizada para Debug / evidência\n// ------------------------------------------------------------\n\nmsg.payload = {\n\n    cpsId: \"cpslai1\",\n\n    field: meta.field,\n\n    tag: tag,\n\n    nodeId: nodeId,\n\n    logicalAddress: meta.logicalAddress,\n\n    dataType: meta.dataType,\n\n    value: value,\n\n    timestamp: nowIso\n};\n\n\n// ------------------------------------------------------------\n// 14. Debug temporário\n// Remover depois que a integração estiver validada.\n// ------------------------------------------------------------\n\nnode.warn(\n    \"CACHE REAL ATUALIZADO | \" +\n    meta.field +\n    \"=\" +\n    String(value) +\n    \" | \" +\n    nodeId\n);\n\n\nreturn msg;",
+        "outputs":  1,
+        "timeout":  0,
+        "noerr":  0,
+        "initialize":  "",
+        "finalize":  "",
+        "libs":  [
+
+                 ],
+        "x":  1380,
+        "y":  280,
+        "wires":  [
+                      [
+                          "f9a4a4419386bc6c",
+                          "097fc99a8eaa1cd4"
+                      ]
+                  ]
+    },
+    {
+        "id":  "097fc99a8eaa1cd4",
+        "type":  "function",
+        "z":  "c1a4b733ad3484b6",
+        "name":  "Derive Production Metrics",
+        "func":  "// CPS-LAI-01 - métricas produtivas derivadas SOMENTE de sensores validados\n// v2 precisão: mantém contagem por borda e adiciona diagnóstico por sensor.\nconst sample = msg.payload || {};\nconst field = sample.field;\nconst value = Boolean(sample.value);\nconst now = Date.now();\n\nconst allowedFields = [\"PieceAtEntry\", \"PieceAtMiddle\", \"PieceAtExit\"];\nif (!allowedFields.includes(field)) return null;\n\nlet metrics = flow.get(\"cpslai1_production_metrics\") || {\n    totalCount: 0, completedCycles: 0, incompleteCycles: 0,\n    lastCycleTimeMs: null, averageCycleTimeMs: null, cycleTimeSumMs: 0,\n    firstProductionTimestamp: null, lastProductionTimestamp: null,\n    sampleCounts: { PieceAtEntry: 0, PieceAtMiddle: 0, PieceAtExit: 0 },\n    risingEdges: { PieceAtEntry: 0, PieceAtMiddle: 0, PieceAtExit: 0 }\n};\n\nif (!metrics.sampleCounts) metrics.sampleCounts = { PieceAtEntry: 0, PieceAtMiddle: 0, PieceAtExit: 0 };\nif (!metrics.risingEdges) metrics.risingEdges = { PieceAtEntry: 0, PieceAtMiddle: 0, PieceAtExit: 0 };\nmetrics.sampleCounts[field] = (metrics.sampleCounts[field] || 0) + 1;\n\nlet previous = flow.get(\"cpslai1_production_prev\") || {};\nif (!Object.prototype.hasOwnProperty.call(previous, field)) {\n    // Primeira amostra apenas estabelece baseline. O reset de produção v2\n    // pré-carrega estes valores a partir do cache físico atual para não perder\n    // a primeira peça do ensaio.\n    previous[field] = value;\n    flow.set(\"cpslai1_production_prev\", previous);\n    flow.set(\"cpslai1_production_metrics\", metrics);\n    node.warn(\"PRODUCTION BASELINE | \" + field + \"=\" + value);\n    return null;\n}\n\nconst oldValue = Boolean(previous[field]);\nconst risingEdge = !oldValue \u0026\u0026 value;\nprevious[field] = value;\nflow.set(\"cpslai1_production_prev\", previous);\n\nif (!risingEdge) {\n    flow.set(\"cpslai1_production_metrics\", metrics);\n    return null;\n}\n\nmetrics.risingEdges[field] = (metrics.risingEdges[field] || 0) + 1;\nlet currentCycle = flow.get(\"cpslai1_current_cycle\") || null;\n\nnode.warn(\"PRODUCTION EDGE | \" + field + \" ↑ | entry=\" + metrics.risingEdges.PieceAtEntry +\n          \" middle=\" + metrics.risingEdges.PieceAtMiddle +\n          \" exit=\" + metrics.risingEdges.PieceAtExit);\n\nif (field === \"PieceAtEntry\") {\n    if (!currentCycle) {\n        currentCycle = { startedAt: now, middleSeen: false, middleAt: null };\n        flow.set(\"cpslai1_current_cycle\", currentCycle);\n        node.warn(\"PRODUCTION | cycle opened | PieceAtEntry ↑\");\n    }\n    flow.set(\"cpslai1_production_metrics\", metrics);\n    return null;\n}\n\nif (field === \"PieceAtMiddle\") {\n    if (currentCycle) {\n        currentCycle.middleSeen = true;\n        currentCycle.middleAt = now;\n        flow.set(\"cpslai1_current_cycle\", currentCycle);\n        node.warn(\"PRODUCTION | middle seen | PieceAtMiddle ↑\");\n    }\n    flow.set(\"cpslai1_production_metrics\", metrics);\n    return null;\n}\n\nif (field === \"PieceAtExit\") {\n    metrics.totalCount += 1;\n    if (!metrics.firstProductionTimestamp) metrics.firstProductionTimestamp = now;\n    metrics.lastProductionTimestamp = now;\n\n    if (currentCycle \u0026\u0026 currentCycle.middleSeen) {\n        const cycleTimeMs = now - currentCycle.startedAt;\n        metrics.completedCycles += 1;\n        metrics.lastCycleTimeMs = cycleTimeMs;\n        metrics.cycleTimeSumMs += cycleTimeMs;\n        metrics.averageCycleTimeMs = Math.round(metrics.cycleTimeSumMs / metrics.completedCycles);\n    } else {\n        metrics.incompleteCycles += 1;\n    }\n\n    flow.set(\"cpslai1_current_cycle\", null);\n    flow.set(\"cpslai1_production_metrics\", metrics);\n    node.warn(\"PRODUCTION | totalCount=\" + metrics.totalCount +\n              \" | completedCycles=\" + metrics.completedCycles +\n              \" | incompleteCycles=\" + metrics.incompleteCycles +\n              \" | edges=\" + JSON.stringify(metrics.risingEdges) +\n              \" | lastCycleTimeMs=\" + metrics.lastCycleTimeMs +\n              \" | averageCycleTimeMs=\" + metrics.averageCycleTimeMs);\n    return null;\n}\n\nflow.set(\"cpslai1_production_metrics\", metrics);\nreturn null;",
+        "outputs":  1,
+        "timeout":  0,
+        "noerr":  0,
+        "initialize":  "",
+        "finalize":  "",
+        "libs":  [
+
+                 ],
+        "x":  1380,
+        "y":  340,
+        "wires":  [
+                      [
+
+                      ]
+                  ]
+    },
+    {
+        "id":  "5d222807da967e7f",
+        "type":  "debug",
+        "z":  "c1a4b733ad3484b6",
+        "name":  "RAW OPC UA (desativar depois)",
+        "active":  false,
+        "tosidebar":  true,
+        "console":  false,
+        "tostatus":  false,
+        "complete":  "true",
+        "targetType":  "full",
+        "x":  1170,
+        "y":  420,
+        "wires":  [
+
+                  ]
+    },
+    {
+        "id":  "af3f4d94e8d69250",
+        "type":  "debug",
+        "z":  "c1a4b733ad3484b6",
+        "name":  "OPC UA status/errors",
+        "active":  false,
+        "tosidebar":  true,
+        "console":  false,
+        "tostatus":  false,
+        "complete":  "true",
+        "targetType":  "full",
+        "x":  1130,
+        "y":  500,
+        "wires":  [
+
+                  ]
+    },
+    {
+        "id":  "f9a4a4419386bc6c",
+        "type":  "debug",
+        "z":  "c1a4b733ad3484b6",
+        "name":  "NORMALIZED SAMPLE",
+        "active":  false,
+        "tosidebar":  true,
+        "console":  false,
+        "tostatus":  false,
+        "complete":  "payload",
+        "targetType":  "msg",
+        "x":  1340,
+        "y":  380,
+        "wires":  [
+
+                  ]
+    },
+    {
+        "id":  "a649648bbad34178",
+        "type":  "status",
+        "z":  "c1a4b733ad3484b6",
+        "name":  "OPC UA connection status",
+        "scope":  [
+                      "ca745d6c5ea76f12"
+                  ],
+        "x":  910,
+        "y":  880,
+        "wires":  [
+                      [
+                          "d23f713220b9a453"
+                      ]
+                  ]
+    },
+    {
+        "id":  "d23f713220b9a453",
+        "type":  "function",
+        "z":  "c1a4b733ad3484b6",
+        "name":  "Store OPC UA status",
+        "func":  "flow.set(\"cpslai1_opcua_status\", msg.status || {});\nflow.set(\"cpslai1_opcua_status_ts\", Date.now());\nmsg.payload = {cpsId:\"cpslai1\", status:msg.status || {}, timestamp:new Date().toISOString()};\nreturn msg;",
+        "outputs":  1,
+        "timeout":  0,
+        "noerr":  0,
+        "initialize":  "",
+        "finalize":  "",
+        "libs":  [
+
+                 ],
+        "x":  1150,
+        "y":  880,
+        "wires":  [
+                      [
+                          "679606f7b2c1985e"
+                      ]
+                  ]
+    },
+    {
+        "id":  "679606f7b2c1985e",
+        "type":  "debug",
+        "z":  "c1a4b733ad3484b6",
+        "name":  "OPC UA connection",
+        "active":  false,
+        "tosidebar":  true,
+        "console":  false,
+        "tostatus":  false,
+        "complete":  "payload",
+        "targetType":  "msg",
+        "x":  1400,
+        "y":  880,
+        "wires":  [
+
+                  ]
+    },
+    {
+        "id":  "14b35dbd2af75894",
+        "type":  "inject",
+        "z":  "c1a4b733ad3484b6",
+        "name":  "PUBLICAR MQTT 1 s",
+        "props":  [
+                      {
+                          "p":  "payload"
+                      }
+                  ],
+        "repeat":  "1",
+        "crontab":  "",
+        "once":  false,
+        "onceDelay":  0.1,
+        "topic":  "",
+        "payload":  "",
+        "payloadType":  "date",
+        "x":  1050,
+        "y":  200,
+        "wires":  [
+                      [
+                          "7775ec9ee7a627a0"
+                      ]
+                  ]
+    },
+    {
+        "id":  "7775ec9ee7a627a0",
+        "type":  "function",
+        "z":  "c1a4b733ad3484b6",
+        "name":  "Build CPS/MQTT snapshot",
+        "func":  "const latest = global.get(\"cpslai1_latest\") || {};\nconst lastMs = global.get(\"cpslai1_last_update_ms\") || 0;\nconst opcStatus = global.get(\"cpslai1_opcua_status\") || {};\n\nconst production = flow.get(\"cpslai1_production_metrics\") || {\n    totalCount: 0,\n    completedCycles: 0,\n    incompleteCycles: 0,\n    lastCycleTimeMs: null,\n    averageCycleTimeMs: null,\n    cycleTimeSumMs: 0,\n    firstProductionTimestamp: null,\n    lastProductionTimestamp: null,\n    sampleCounts: { PieceAtEntry: 0, PieceAtMiddle: 0, PieceAtExit: 0 },\n    risingEdges: { PieceAtEntry: 0, PieceAtMiddle: 0, PieceAtExit: 0 }\n};\n\nconst currentCycle = flow.get(\"cpslai1_current_cycle\") || null;\n\nconst nowMs = Date.now();\nconst nowIso = new Date(nowMs).toISOString();\n\nconst ageMs = lastMs ? (nowMs - lastMs) : null;\nconst dataFresh = ageMs !== null \u0026\u0026 ageMs \u003c= 5000;\n\nfunction val(field) {\n    return latest[field] ? latest[field].value : null;\n}\n\nfunction evidence(field) {\n    return latest[field] || null;\n}\n\n\n// ============================================================\n// 1. LIFECYCLE PHASE\n//\n// Fonte autoritativa: ACSM / ciclo PPU.\n//\n// Valores válidos:\n// plug | play | return | unplug\n//\n// Maintenance NÃO é lifecyclePhase.\n// ============================================================\n\nconst rawLifecyclePhase =\n    flow.get(\"cpslai1_lifecycle_phase\") ??\n    global.get(\"cpslai1_lifecycle_phase\") ??\n    null;\n\nconst lifecyclePhase =\n    rawLifecyclePhase === null ||\n    rawLifecyclePhase === undefined\n        ? null\n        : String(rawLifecyclePhase).trim().toLowerCase();\n\n\n// ============================================================\n// 2. MODO DE OPERAÇÃO\n//\n// Derivado somente de marcadores fisicamente validados.\n//\n// INIT         -\u003e GCT_0\n// MANUAL       -\u003e sys_man\n// STEP_BY_STEP -\u003e man_step_1\n// AUTOMATIC    -\u003e sup_step_1\n//\n// operationMode é independente de operationalState.\n// ============================================================\n\nlet operationMode = \"UNKNOWN\";\nlet operationModeSource = null;\n\nif (val(\"InitModeSignal\") === true) {\n\n    operationMode = \"INIT\";\n    operationModeSource = \"GCT_0\";\n\n} else if (val(\"ManualModeSignal\") === true) {\n\n    operationMode = \"MANUAL\";\n    operationModeSource = \"sys_man\";\n\n} else if (val(\"StepByStepModeSignal\") === true) {\n\n    operationMode = \"STEP_BY_STEP\";\n    operationModeSource = \"man_step_1\";\n\n} else if (val(\"AutomaticModeSignal\") === true) {\n\n    operationMode = \"AUTOMATIC\";\n    operationModeSource = \"sup_step_1\";\n}\n\n\n// ============================================================\n// 3. LIMIAR DE INATIVIDADE\n//\n// 5000 ms validado experimentalmente em 03/10/2026.\n// ============================================================\n\nconst configuredInactivityThresholdMs =\n    flow.get(\"cpslai1_stopped_inactivity_threshold_ms\") ??\n    global.get(\"cpslai1_stopped_inactivity_threshold_ms\") ??\n    5000;\n\nconst inactivityThresholdMs =\n    Number.isFinite(Number(configuredInactivityThresholdMs)) \u0026\u0026\n    Number(configuredInactivityThresholdMs) \u003e 0\n        ? Number(configuredInactivityThresholdMs)\n        : null;\n\n\n// ============================================================\n// 4. EVIDÊNCIA DE ATIVIDADE FÍSICA\n// ============================================================\n\nconst lastPhysicalActivityMs =\n    flow.get(\"cpslai1_last_physical_activity_ms\") ?? null;\n\nconst lastPhysicalActivityField =\n    flow.get(\"cpslai1_last_physical_activity_field\") ?? null;\n\nconst lastPhysicalActivityTag =\n    flow.get(\"cpslai1_last_physical_activity_tag\") ?? null;\n\nconst physicalActivityAgeMs =\n    lastPhysicalActivityMs !== null\n        ? Math.max(\n            0,\n            nowMs - Number(lastPhysicalActivityMs)\n        )\n        : null;\n\nlet physicalActivityState = \"UNKNOWN\";\n\nif (\n    physicalActivityAgeMs !== null \u0026\u0026\n    inactivityThresholdMs !== null\n) {\n\n    physicalActivityState =\n        physicalActivityAgeMs \u003c= inactivityThresholdMs\n            ? \"RECENT\"\n            : \"INACTIVE_WINDOW_EXCEEDED\";\n\n} else if (lastPhysicalActivityMs !== null) {\n\n    physicalActivityState = \"OBSERVED\";\n}\n\n\n// ============================================================\n// 5. ESTADO OPERACIONAL\n//\n// Regra adotada:\n//\n// comunicação inválida\n//   -\u003e UNKNOWN\n//\n// STEP_BY_STEP\n//   -\u003e MAINTENANCE\n//\n// play + AUTOMATIC + atividade recente\n//   -\u003e RUNNING\n//\n// play + AUTOMATIC + inatividade \u003e 5000 ms\n//   -\u003e STOPPED\n//\n// demais situações\n//   -\u003e UNKNOWN\n//\n// IMPORTANTE:\n// MAINTENANCE é uma inferência do protótipo baseada no modo\n// STEP_BY_STEP fisicamente validado no CPS-LAI-01.\n// ============================================================\n\nlet operationalState = \"UNKNOWN\";\nlet operationalStateReason = \"INSUFFICIENT_EVIDENCE\";\nlet operationalStateEvidenceSource = \"INSUFFICIENT_EVIDENCE\";\n\nif (!dataFresh) {\n\n    operationalState = \"UNKNOWN\";\n    operationalStateReason =\n        \"COMMUNICATION_NOT_FRESH\";\n\n    operationalStateEvidenceSource =\n        \"COMMUNICATION_STATUS\";\n\n} else if (operationMode === \"STEP_BY_STEP\") {\n\n    operationalState = \"MAINTENANCE\";\n\n    operationalStateReason =\n        \"INFERRED_MAINTENANCE_FROM_STEP_BY_STEP_MODE\";\n\n    operationalStateEvidenceSource =\n        \"PHYSICALLY_VALIDATED_STEP_BY_STEP_MODE_MARKER\";\n\n} else if (\n    lifecyclePhase === \"play\" \u0026\u0026\n    operationMode === \"AUTOMATIC\"\n) {\n\n    if (\n        inactivityThresholdMs === null ||\n        lastPhysicalActivityMs === null\n    ) {\n\n        operationalState = \"UNKNOWN\";\n\n        operationalStateReason =\n            inactivityThresholdMs === null\n                ? \"INACTIVITY_THRESHOLD_NOT_VALIDATED\"\n                : \"NO_PHYSICAL_ACTIVITY_EVIDENCE\";\n\n        operationalStateEvidenceSource =\n            \"PHYSICALLY_VALIDATED_SENSORS\";\n\n    } else if (\n        physicalActivityAgeMs \u003c= inactivityThresholdMs\n    ) {\n\n        operationalState = \"RUNNING\";\n\n        operationalStateReason =\n            \"RECENT_PHYSICAL_ACTIVITY_ON_VALIDATED_SENSOR\";\n\n        operationalStateEvidenceSource =\n            \"PHYSICALLY_VALIDATED_SENSORS\";\n\n    } else {\n\n        operationalState = \"STOPPED\";\n\n        operationalStateReason =\n            \"PHYSICAL_INACTIVITY_THRESHOLD_EXCEEDED\";\n\n        operationalStateEvidenceSource =\n            \"PHYSICALLY_VALIDATED_SENSORS\";\n    }\n\n} else if (operationMode === \"MANUAL\") {\n\n    operationalState = \"UNKNOWN\";\n\n    operationalStateReason =\n        \"MANUAL_MODE_WITHOUT_MAINTENANCE_INFERENCE\";\n\n    operationalStateEvidenceSource =\n        \"PHYSICALLY_VALIDATED_MANUAL_MODE_MARKER\";\n\n} else if (operationMode === \"INIT\") {\n\n    operationalState = \"UNKNOWN\";\n\n    operationalStateReason =\n        \"INITIALIZATION_MODE\";\n\n    operationalStateEvidenceSource =\n        \"PHYSICALLY_VALIDATED_INIT_MODE_MARKER\";\n\n} else {\n\n    operationalState = \"UNKNOWN\";\n\n    operationalStateReason =\n        \"INSUFFICIENT_EVIDENCE\";\n\n    operationalStateEvidenceSource =\n        \"INSUFFICIENT_EVIDENCE\";\n}\n\n\n// ============================================================\n// 6. DATA PAYLOAD\n// ============================================================\n\nconst data = {\n\n    schemaVersion: \"1.0\",\n    cpsId: \"cpslai1\",\n\n    assetName:\n        \"DistributionConveyorStationLAI\",\n\n    displayName:\n        \"CPS-LAI-01 – Distribution/Conveyor Station\",\n\n    source: \"OPC_UA\",\n\n    endpoint:\n        \"opc.tcp://192.168.1.10:4840\",\n\n    timestamp: nowIso,\n\n    PieceAtEntry:\n        val(\"PieceAtEntry\"),\n\n    PieceAtMiddle:\n        val(\"PieceAtMiddle\"),\n\n    PieceAtExit:\n        val(\"PieceAtExit\"),\n\n    SlideRetracted:\n        val(\"SlideRetracted\"),\n\n    SlideExtended:\n        val(\"SlideExtended\"),\n\n    MagazineFeedSensor:\n        val(\"MagazineFeedSensor\"),\n\n    // Experimental signals; uncached readings remain null.\n    StartProcessCandidate:\n        val(\"StartProcessCandidate\"),\n\n    ProcessBusyCandidate:\n        val(\"ProcessBusyCandidate\"),\n\n    AlarmSignal:\n        val(\"AlarmSignal\"),\n\n    operationMode,\n\n    physicalActivity: {\n\n        lastActivityAt:\n            lastPhysicalActivityMs !== null\n                ? new Date(\n                    Number(lastPhysicalActivityMs)\n                ).toISOString()\n                : null,\n\n        ageMs:\n            physicalActivityAgeMs,\n\n        lastSourceField:\n            lastPhysicalActivityField,\n\n        lastSourceTag:\n            lastPhysicalActivityTag,\n\n        state:\n            physicalActivityState,\n\n        inactivityThresholdMs,\n\n        inactivityThresholdEvidence:\n            inactivityThresholdMs === 5000\n                ? \"EXPERIMENTALLY_VALIDATED_2026-10-03\"\n                : \"CONFIGURED_OVERRIDE\",\n\n        evidenceSource:\n            \"PHYSICALLY_VALIDATED_SENSORS\"\n    },\n\n    evidence: {\n\n        PieceAtEntry:\n            evidence(\"PieceAtEntry\"),\n\n        PieceAtMiddle:\n            evidence(\"PieceAtMiddle\"),\n\n        PieceAtExit:\n            evidence(\"PieceAtExit\"),\n\n        SlideRetracted:\n            evidence(\"SlideRetracted\"),\n\n        SlideExtended:\n            evidence(\"SlideExtended\"),\n\n        MagazineFeedSensor:\n            evidence(\"MagazineFeedSensor\"),\n\n        StartProcessCandidate:\n            evidence(\"StartProcessCandidate\"),\n\n        ProcessBusyCandidate:\n            evidence(\"ProcessBusyCandidate\"),\n\n        AlarmSignal:\n            evidence(\"AlarmSignal\"),\n\n        mode: {\n\n            SysResSignal:\n                evidence(\"SysResSignal\"),\n\n            ManualModeSignal:\n                evidence(\"ManualModeSignal\"),\n\n            StepByStepModeSignal:\n                evidence(\"StepByStepModeSignal\"),\n\n            AutomaticSupervisorStep0:\n                evidence(\"AutomaticSupervisorStep0\"),\n\n            AutomaticModeSignal:\n                evidence(\"AutomaticModeSignal\"),\n\n            InitModeSignal:\n                evidence(\"InitModeSignal\"),\n\n            GCT4State:\n                evidence(\"GCT4State\")\n        }\n    }\n};\n\n\n// ============================================================\n// 7. STATUS PAYLOAD\n// ============================================================\n\nconst status = {\n\n    schemaVersion: \"1.0\",\n    cpsId: \"cpslai1\",\n    timestamp: nowIso,\n\n    lifecyclePhase,\n\n    operationMode,\n\n    operationModeEvidence: {\n\n        sourceTag:\n            operationModeSource,\n\n        evidenceStatus:\n            operationMode === \"UNKNOWN\"\n                ? \"INSUFFICIENT_EVIDENCE\"\n                : \"PHYSICALLY_VALIDATED\",\n\n        InitModeSignal:\n            val(\"InitModeSignal\"),\n\n        ManualModeSignal:\n            val(\"ManualModeSignal\"),\n\n        StepByStepModeSignal:\n            val(\"StepByStepModeSignal\"),\n\n        AutomaticModeSignal:\n            val(\"AutomaticModeSignal\")\n    },\n\n    operationalState,\n\n    operationalStateEvidence: {\n\n        reason:\n            operationalStateReason,\n\n        evidenceStatus:\n            operationalState === \"MAINTENANCE\"\n                ? \"RULE_DERIVED_FROM_PHYSICALLY_VALIDATED_MODE\"\n                : operationalState === \"RUNNING\" ||\n                  operationalState === \"STOPPED\"\n                    ? \"RULE_DERIVED_FROM_PHYSICAL_ACTIVITY\"\n                    : \"INSUFFICIENT_OR_CONTEXTUAL_EVIDENCE\",\n\n        evidenceSource:\n            operationalStateEvidenceSource,\n\n        communicationFresh:\n            dataFresh,\n\n        lifecyclePhase,\n\n        operationMode,\n\n        operationModeSource,\n\n        inactivityThresholdMs,\n\n        inactivityThresholdEvidence:\n            inactivityThresholdMs === 5000\n                ? \"EXPERIMENTALLY_VALIDATED_2026-10-03\"\n                : \"CONFIGURED_OVERRIDE\",\n\n        lastPhysicalActivityAt:\n            lastPhysicalActivityMs !== null\n                ? new Date(\n                    Number(lastPhysicalActivityMs)\n                ).toISOString()\n                : null,\n\n        physicalActivityAgeMs,\n\n        lastPhysicalActivityField,\n\n        lastPhysicalActivityTag\n    },\n\n    physicalActivity: {\n\n        state:\n            physicalActivityState,\n\n        lastActivityAt:\n            lastPhysicalActivityMs !== null\n                ? new Date(\n                    Number(lastPhysicalActivityMs)\n                ).toISOString()\n                : null,\n\n        ageMs:\n            physicalActivityAgeMs,\n\n        lastSourceField:\n            lastPhysicalActivityField,\n\n        lastSourceTag:\n            lastPhysicalActivityTag,\n\n        inactivityThresholdMs,\n\n        inactivityThresholdEvidence:\n            inactivityThresholdMs === 5000\n                ? \"EXPERIMENTALLY_VALIDATED_2026-10-03\"\n                : \"CONFIGURED_OVERRIDE\",\n\n        evidenceSource:\n            \"PHYSICALLY_VALIDATED_SENSORS\"\n    },\n\n    supervisorState: {\n\n        supStep0:\n            val(\"AutomaticSupervisorStep0\"),\n\n        supStep1:\n            val(\"AutomaticModeSignal\"),\n\n        gct4:\n            val(\"GCT4State\")\n    },\n\n    communication: {\n\n        dataFresh,\n\n        dataAgeMs:\n            ageMs,\n\n        opcUaStatus:\n            opcStatus\n    },\n\n    evidenceStatus:\n        operationMode === \"UNKNOWN\"\n            ? \"PARTIAL_PHYSICAL_EVIDENCE\"\n            : \"PHYSICALLY_VALIDATED_MODE\",\n\n    note:\n        \"Operational state is derived independently from lifecycle and operation mode. STEP_BY_STEP is interpreted by the prototype as MAINTENANCE; AUTOMATIC uses validated physical activity to derive RUNNING or STOPPED.\"\n};\n\n\n// ============================================================\n// 8. OEE — janela experimental com contexto explícito de demanda\n//\n// Não reutiliza operationalState/lifecyclePhase. A fase planejada é\n// opt-in via variável de ambiente da aba:\n// DEMAND_ACTIVE | NO_DEMAND | UNCONFIGURED.\n// ============================================================\nconst referenceCycleTimeMs = 2020;\nconst demandContextValue = String(\n    env.get(\"CPSLAI1_OEE_DEMAND_CONTEXT\") || \"UNCONFIGURED\"\n).trim().toUpperCase();\nconst demandContext = [\"DEMAND_ACTIVE\", \"NO_DEMAND\", \"MAINTENANCE\"].includes(demandContextValue)\n    ? demandContextValue\n    : \"UNCONFIGURED\";\n\nconst ACTIVITY_FIELDS = [\n    \"PieceAtEntry\", \"PieceAtMiddle\", \"PieceAtExit\",\n    \"SlideRetracted\", \"SlideExtended\"\n];\nconst activityEvidenceFresh = ACTIVITY_FIELDS.every((field) =\u003e {\n    const item = latest[field];\n    const sampleMs = item \u0026\u0026 item.timestamp ? Date.parse(item.timestamp) : NaN;\n    return Boolean(\n        item \u0026\u0026\n        typeof item.value === \"boolean\" \u0026\u0026\n        item.evidenceStatus === \"FIELD_VALIDATED\" \u0026\u0026\n        Number.isFinite(sampleMs) \u0026\u0026\n        Math.max(0, nowMs - sampleMs) \u003c= 5000\n    );\n});\nconst oeeEvidenceReady = dataFresh \u0026\u0026 activityEvidenceFresh \u0026\u0026 inactivityThresholdMs !== null;\nlet demandActiveSinceMs = flow.get(\"cpslai1_oee_demand_active_since_ms\");\nif (demandContext === \"DEMAND_ACTIVE\") {\n    if (demandActiveSinceMs === null || demandActiveSinceMs === undefined || !Number.isFinite(Number(demandActiveSinceMs))) {\n        demandActiveSinceMs = nowMs;\n        flow.set(\"cpslai1_oee_demand_active_since_ms\", demandActiveSinceMs);\n    }\n} else {\n    demandActiveSinceMs = null;\n    flow.set(\"cpslai1_oee_demand_active_since_ms\", null);\n}\nlet oeeClassification = \"UNKNOWN\";\nif (demandContext === \"NO_DEMAND\") {\n    oeeClassification = \"NO_DEMAND\";\n} else if (demandContext === \"MAINTENANCE\") {\n    oeeClassification = \"MAINTENANCE\";\n} else if (demandContext === \"DEMAND_ACTIVE\" \u0026\u0026 oeeEvidenceReady) {\n    const physicalActivityRecent =\n        physicalActivityAgeMs !== null \u0026\u0026 physicalActivityAgeMs \u003c= inactivityThresholdMs;\n    const inactivityConfirmed = physicalActivityAgeMs !== null\n        ? physicalActivityAgeMs \u003e inactivityThresholdMs\n        : nowMs - Number(demandActiveSinceMs) \u003e inactivityThresholdMs;\n    if (physicalActivityRecent) oeeClassification = \"RUNNING\";\n    else if (inactivityConfirmed) oeeClassification = \"STOPPED\";\n}\n\nlet oeeTime = flow.get(\"cpslai1_oee_time\") || null;\nif (!oeeTime || oeeTime.schemaVersion !== 2) {\n    // Nova base temporal: os acumulados antigos continuam no diagnóstico,\n    // mas não são combinados com esta janela de OEE.\n    oeeTime = {\n        schemaVersion: 2,\n        measurementStartedAt: nowIso,\n        lastTimestampMs: nowMs,\n        lastOeeClassification: null,\n        lastDemandContext: demandContext,\n        lastObservedTotalCount: Number(production.totalCount || 0),\n        lastObservedCompletedCycles: Number(production.completedCycles || 0),\n        lastObservedIncompleteCycles: Number(production.incompleteCycles || 0),\n        lastObservedCycleTimeSumMs: Number(production.cycleTimeSumMs || 0),\n        runTimeMs: 0,\n        stoppedTimeMs: 0,\n        maintenanceTimeMs: 0,\n        unknownTimeMs: 0,\n        noDemandTimeMs: 0,\n        totalCount: 0,\n        completedCycles: 0,\n        incompleteCycles: 0,\n        cycleTimeSumMs: 0,\n        lastCycleTimeMs: null,\n        firstProductionTimestamp: null,\n        lastProductionTimestamp: null\n    };\n}\n\nif (Number.isFinite(Number(oeeTime.lastTimestampMs))) {\n    const deltaMs = Math.max(0, Math.min(5000, nowMs - Number(oeeTime.lastTimestampMs)));\n    switch (oeeTime.lastOeeClassification) {\n        case \"RUNNING\": oeeTime.runTimeMs += deltaMs; break;\n        case \"STOPPED\": oeeTime.stoppedTimeMs += deltaMs; break;\n        case \"NO_DEMAND\": oeeTime.noDemandTimeMs += deltaMs; break;\n        case \"MAINTENANCE\": oeeTime.maintenanceTimeMs += deltaMs; break;\n        default: oeeTime.unknownTimeMs += deltaMs; break;\n    }\n\n    const countDelta = Math.max(0, Number(production.totalCount || 0) - Number(oeeTime.lastObservedTotalCount || 0));\n    const completedDelta = Math.max(0, Number(production.completedCycles || 0) - Number(oeeTime.lastObservedCompletedCycles || 0));\n    const incompleteDelta = Math.max(0, Number(production.incompleteCycles || 0) - Number(oeeTime.lastObservedIncompleteCycles || 0));\n    const cycleTimeDelta = Math.max(0, Number(production.cycleTimeSumMs || 0) - Number(oeeTime.lastObservedCycleTimeSumMs || 0));\n\n    // Saídas só entram na mesma janela quando ocorreram sob demanda planejada.\n    if (oeeTime.lastDemandContext === \"DEMAND_ACTIVE\") {\n        oeeTime.totalCount += countDelta;\n        oeeTime.completedCycles += completedDelta;\n        oeeTime.incompleteCycles += incompleteDelta;\n        oeeTime.cycleTimeSumMs += cycleTimeDelta;\n        if (countDelta \u003e 0) {\n            if (!oeeTime.firstProductionTimestamp) {\n                oeeTime.firstProductionTimestamp = production.lastProductionTimestamp || nowIso;\n            }\n            oeeTime.lastProductionTimestamp = production.lastProductionTimestamp || nowIso;\n        }\n        if (completedDelta \u003e 0) oeeTime.lastCycleTimeMs = production.lastCycleTimeMs ?? null;\n    }\n\n    oeeTime.lastObservedTotalCount = Number(production.totalCount || 0);\n    oeeTime.lastObservedCompletedCycles = Number(production.completedCycles || 0);\n    oeeTime.lastObservedIncompleteCycles = Number(production.incompleteCycles || 0);\n    oeeTime.lastObservedCycleTimeSumMs = Number(production.cycleTimeSumMs || 0);\n}\n\noeeTime.lastTimestampMs = nowMs;\noeeTime.lastOeeClassification = oeeClassification;\noeeTime.lastDemandContext = demandContext;\nflow.set(\"cpslai1_oee_time\", oeeTime);\n\nconst plannedProductionTimeMs = Number(oeeTime.runTimeMs || 0) + Number(oeeTime.stoppedTimeMs || 0);\nconst runTimeMs = Number(oeeTime.runTimeMs || 0);\nconst stoppedTimeMs = Number(oeeTime.stoppedTimeMs || 0);\nconst totalCount = Number(oeeTime.totalCount || 0);\nconst completedCycles = Number(oeeTime.completedCycles || 0);\nconst availability = plannedProductionTimeMs \u003e 0\n    ? Math.max(0, Math.min(1, runTimeMs / plannedProductionTimeMs))\n    : null;\nconst performance = runTimeMs \u003e 0 \u0026\u0026 totalCount \u003e 0\n    ? Math.max(0, Math.min(1, (referenceCycleTimeMs * totalCount) / runTimeMs))\n    : null;\nconst qualityProxy = totalCount \u003e 0 ? 1.0 : null;\nconst currentOee = availability !== null \u0026\u0026 performance !== null \u0026\u0026 qualityProxy !== null\n    ? availability * performance * qualityProxy\n    : null;\n\nconst oee = {\n    schemaVersion: \"1.0\",\n    cpsId: \"cpslai1\",\n    timestamp: nowIso,\n    calculationState: currentOee === null ? \"PARTIAL\" : \"OPERATIONAL_OEE_PROXY\",\n    oee: { current: currentOee, availability, performance, quality: qualityProxy },\n    time: {\n        plannedProductionTimeMs,\n        runTimeMs,\n        stoppedTimeMs,\n        maintenanceTimeMs: Number(oeeTime.maintenanceTimeMs || 0),\n        unknownTimeMs: Number(oeeTime.unknownTimeMs || 0),\n        noDemandTimeMs: Number(oeeTime.noDemandTimeMs || 0)\n    },\n    production: {\n        totalCount,\n        completedCycles,\n        incompleteCycles: Number(oeeTime.incompleteCycles || 0),\n        cumulativeTotalCountSinceReset: Number(production.totalCount || 0),\n        lastCycleTimeMs: oeeTime.lastCycleTimeMs ?? null,\n        averageCycleTimeMs: completedCycles \u003e 0\n            ? Math.round(Number(oeeTime.cycleTimeSumMs || 0) / completedCycles)\n            : null,\n        firstProductionTimestamp: oeeTime.firstProductionTimestamp,\n        lastProductionTimestamp: oeeTime.lastProductionTimestamp\n    },\n    measurementWindow: {\n        startedAt: oeeTime.measurementStartedAt,\n        demandContext,\n        demandContextEvidence: \"EXPLICIT_EXPERIMENTAL_FLOW_CONFIGURATION\",\n        oeeClassification: {\n            state: oeeClassification,\n            evidenceReady: oeeEvidenceReady,\n            physicalActivityAgeMs,\n            inactivityThresholdMs,\n            validatedActivityFields: ACTIVITY_FIELDS,\n            candidateSignalsUsed: false,\n            lifecyclePhaseUsed: false,\n            operationModeUsed: false\n        }\n    },\n    reference: {\n        cycleTimeMs: referenceCycleTimeMs,\n        evidenceStatus: \"EXPERIMENTAL_REFERENCE_PROVISIONAL\",\n        note: \"Reference cycle time is provisional and based on one experimentally observed complete cycle.\"\n    },\n    performance: {\n        countSource: \"PieceAtExit\",\n        countSourceTag: \"G1BG1\",\n        formula: \"referenceCycleTimeMs * totalCount / runTimeMs\"\n    },\n    quality: {\n        type: \"ASSUMED_CONFORMING_OUTPUT\",\n        productQualityValidated: false,\n        assumedGoodCount: totalCount,\n        assumedRejectCount: 0,\n        formula: \"assumed goodCount = totalCount; rejectCount = 0\",\n        evidenceStatus: \"NO_VALIDATED_REJECT_SIGNAL\"\n    },\n    evidence: {\n        countSource: \"PieceAtExit\",\n        countSourceTag: \"G1BG1\",\n        cycleStartSource: \"PieceAtEntry\",\n        cycleStartSourceTag: \"G1BG3\",\n        cycleValidationSource: \"PieceAtMiddle\",\n        cycleValidationSourceTag: \"G1BG2\",\n        semanticStatus: {\n            PieceAtEntry: \"FIELD_VALIDATED\",\n            PieceAtMiddle: \"FIELD_VALIDATED\",\n            PieceAtExit: \"FIELD_VALIDATED\"\n        }\n    },\n    evidenceStatus: \"SENSOR_DERIVED_OPERATIONAL_OEE\",\n    note: \"Quality remains experimentally assumed at 100%; the OEE classification is independent of PPU lifecycle and operation mode.\"\n};\n// ============================================================\n// 9. PUBLICAÇÃO\n// ============================================================\n\nreturn [\n    {\n        payload: JSON.stringify(data)\n    },\n    {\n        payload: JSON.stringify(status)\n    },\n    {\n        payload: JSON.stringify(oee)\n    }\n];",
+        "outputs":  3,
+        "timeout":  0,
+        "noerr":  0,
+        "initialize":  "",
+        "finalize":  "",
+        "libs":  [
+
+                 ],
+        "x":  1330,
+        "y":  240,
+        "wires":  [
+                      [
+                          "a3c66fc90de2f5bb",
+                          "8e071ee212ac7739"
+                      ],
+                      [
+                          "9ee014e3a858cb6a"
+                      ],
+                      [
+                          "b7e7463363736d2a"
+                      ]
+                  ]
+    },
+    {
+        "id":  "a3c66fc90de2f5bb",
+        "type":  "mqtt out",
+        "z":  "c1a4b733ad3484b6",
+        "name":  "MQTT cpslai1/data",
+        "topic":  "cpslai1/data",
+        "qos":  "0",
+        "retain":  "false",
+        "respTopic":  "",
+        "contentType":  "application/json",
+        "userProps":  "",
+        "correl":  "",
+        "expiry":  "",
+        "broker":  "acsm_mqtt_broker",
+        "x":  1810,
+        "y":  180,
+        "wires":  [
+
+                  ]
+    },
+    {
+        "id":  "9ee014e3a858cb6a",
+        "type":  "mqtt out",
+        "z":  "c1a4b733ad3484b6",
+        "name":  "MQTT cpslai1/status",
+        "topic":  "cpslai1/status",
+        "qos":  "0",
+        "retain":  "false",
+        "respTopic":  "",
+        "contentType":  "application/json",
+        "userProps":  "",
+        "correl":  "",
+        "expiry":  "",
+        "broker":  "acsm_mqtt_broker",
+        "x":  1780,
+        "y":  260,
+        "wires":  [
+
+                  ]
+    },
+    {
+        "id":  "b7e7463363736d2a",
+        "type":  "mqtt out",
+        "z":  "c1a4b733ad3484b6",
+        "name":  "MQTT cpslai1/oee",
+        "topic":  "cpslai1/oee",
+        "qos":  "0",
+        "retain":  "false",
+        "respTopic":  "",
+        "contentType":  "application/json",
+        "userProps":  "",
+        "correl":  "",
+        "expiry":  "",
+        "broker":  "acsm_mqtt_broker",
+        "x":  1810,
+        "y":  360,
+        "wires":  [
+
+                  ]
+    },
+    {
+        "id":  "1a8ce3cfb80f220f",
+        "type":  "catch",
+        "z":  "c1a4b733ad3484b6",
+        "name":  "Adapter errors",
+        "scope":  null,
+        "uncaught":  false,
+        "x":  900,
+        "y":  960,
+        "wires":  [
+                      [
+                          "bfb114500c453370"
+                      ]
+                  ]
+    },
+    {
+        "id":  "bfb114500c453370",
+        "type":  "debug",
+        "z":  "c1a4b733ad3484b6",
+        "name":  "ADAPTER ERROR",
+        "active":  true,
+        "tosidebar":  true,
+        "console":  false,
+        "tostatus":  false,
+        "complete":  "true",
+        "targetType":  "full",
+        "x":  1160,
+        "y":  960,
+        "wires":  [
+
+                  ]
+    },
+    {
+        "id":  "8e071ee212ac7739",
+        "type":  "debug",
+        "z":  "c1a4b733ad3484b6",
+        "name":  "debug 5",
+        "active":  true,
+        "tosidebar":  true,
+        "console":  false,
+        "tostatus":  false,
+        "complete":  "false",
+        "statusVal":  "",
+        "statusType":  "auto",
+        "x":  1640,
+        "y":  100,
+        "wires":  [
+
+                  ]
+    },
+    {
+        "id":  "a60b14fc3d65f27d",
+        "type":  "inject",
+        "z":  "c1a4b733ad3484b6",
+        "name":  "RESET CPS-LAI-01 CACHE",
+        "props":  [
+                      {
+                          "p":  "payload"
+                      },
+                      {
+                          "p":  "topic",
+                          "vt":  "str"
+                      }
+                  ],
+        "repeat":  "",
+        "crontab":  "",
+        "once":  false,
+        "onceDelay":  0.1,
+        "topic":  "",
+        "payload":  "",
+        "payloadType":  "date",
+        "x":  250,
+        "y":  1060,
+        "wires":  [
+                      [
+                          "5db5c0e736f7d1e9"
+                      ]
+                  ]
+    },
+    {
+        "id":  "5db5c0e736f7d1e9",
+        "type":  "function",
+        "z":  "c1a4b733ad3484b6",
+        "name":  "Limpar cache + métricas CPS-LAI-01",
+        "func":  "flow.set(\"cpslai1_stopped_inactivity_threshold_ms\", 5000);\nglobal.set(\"cpslai1_latest\", {});\nglobal.set(\"cpslai1_last_update_ms\", 0);\nflow.set(\"cpslai1_physical_activity_values\", {});\nflow.set(\"cpslai1_last_physical_activity_ms\", null);\nflow.set(\"cpslai1_last_physical_activity_field\", null);\nflow.set(\"cpslai1_last_physical_activity_tag\", null);\nflow.set(\"cpslai1_production_prev\", {});\nflow.set(\"cpslai1_current_cycle\", null);\nflow.set(\"cpslai1_production_metrics\", {\n    totalCount: 0, completedCycles: 0, incompleteCycles: 0,\n    lastCycleTimeMs: null, averageCycleTimeMs: null, cycleTimeSumMs: 0,\n    firstProductionTimestamp: null, lastProductionTimestamp: null\n});\nnode.warn(\"CPS-LAI-01 cache e métricas produtivas resetados\");\nreturn null;",
+        "outputs":  1,
+        "timeout":  0,
+        "noerr":  0,
+        "initialize":  "",
+        "finalize":  "",
+        "libs":  [
+
+                 ],
+        "x":  760,
+        "y":  1060,
+        "wires":  [
+                      [
+
+                      ]
+                  ]
+    },
+    {
+        "id":  "7483d321c68d574e",
+        "type":  "OpcUa-Item",
+        "z":  "c1a4b733ad3484b6",
+        "item":  "ns=3;s=\"sys_res\"",
+        "datatype":  "opcua.DataType.Boolean",
+        "value":  "",
+        "name":  "sys_res → SysResSignal [modo/estado]",
+        "x":  530,
+        "y":  720,
+        "wires":  [
+                      [
+                          "ca745d6c5ea76f12"
+                      ]
+                  ]
+    },
+    {
+        "id":  "069213f4e6c25923",
+        "type":  "OpcUa-Item",
+        "z":  "c1a4b733ad3484b6",
+        "item":  "ns=3;s=\"sys_man\"",
+        "datatype":  "opcua.DataType.Boolean",
+        "value":  "",
+        "name":  "sys_man → ManualModeSignal [MANUAL validado]",
+        "x":  530,
+        "y":  760,
+        "wires":  [
+                      [
+                          "ca745d6c5ea76f12"
+                      ]
+                  ]
+    },
+    {
+        "id":  "4576b585867d285f",
+        "type":  "OpcUa-Item",
+        "z":  "c1a4b733ad3484b6",
+        "item":  "ns=3;s=\"man_step_1\"",
+        "datatype":  "opcua.DataType.Boolean",
+        "value":  "",
+        "name":  "man_step_1 → StepByStepModeSignal [STEP_BY_STEP validado]",
+        "x":  530,
+        "y":  800,
+        "wires":  [
+                      [
+                          "ca745d6c5ea76f12"
+                      ]
+                  ]
+    },
+    {
+        "id":  "23b2a367e7a41134",
+        "type":  "OpcUa-Item",
+        "z":  "c1a4b733ad3484b6",
+        "item":  "ns=3;s=\"sup_step_0\"",
+        "datatype":  "opcua.DataType.Boolean",
+        "value":  "",
+        "name":  "sup_step_0 → AutomaticSupervisorStep0 [estado interno]",
+        "x":  530,
+        "y":  840,
+        "wires":  [
+                      [
+                          "ca745d6c5ea76f12"
+                      ]
+                  ]
+    },
+    {
+        "id":  "0a03364d2adc6b9d",
+        "type":  "OpcUa-Item",
+        "z":  "c1a4b733ad3484b6",
+        "item":  "ns=3;s=\"sup_step_1\"",
+        "datatype":  "opcua.DataType.Boolean",
+        "value":  "",
+        "name":  "sup_step_1 → AutomaticModeSignal [AUTOMATIC validado]",
+        "x":  530,
+        "y":  880,
+        "wires":  [
+                      [
+                          "ca745d6c5ea76f12"
+                      ]
+                  ]
+    },
+    {
+        "id":  "e4214ca6b76c3be7",
+        "type":  "OpcUa-Item",
+        "z":  "c1a4b733ad3484b6",
+        "item":  "ns=3;s=\"GCT_0\"",
+        "datatype":  "opcua.DataType.Boolean",
+        "value":  "",
+        "name":  "GCT_0 → InitModeSignal [INIT validado]",
+        "x":  530,
+        "y":  920,
+        "wires":  [
+                      [
+                          "ca745d6c5ea76f12"
+                      ]
+                  ]
+    },
+    {
+        "id":  "49f7703c5d328cb2",
+        "type":  "OpcUa-Item",
+        "z":  "c1a4b733ad3484b6",
+        "item":  "ns=3;s=\"GCT_4\"",
+        "datatype":  "opcua.DataType.Boolean",
+        "value":  "",
+        "name":  "GCT_4 → GCT4State [estado interno]",
+        "x":  530,
+        "y":  960,
+        "wires":  [
+                      [
+                          "ca745d6c5ea76f12"
+                      ]
+                  ]
+    },
+    {
+        "id":  "09132ffdf74e5693",
+        "type":  "comment",
+        "z":  "c1a4b733ad3484b6",
+        "name":  "TAGS DE MODO/ESTADO VALIDADAS EM CAMPO",
+        "info":  "Leitura somente leitura das tags usadas para derivar operationMode. operationalState é derivado separadamente a partir de lifecyclePhase, comunicação fresca e atividade física nos sensores validados. RUNNING/STOPPED só são inferidos quando existe limiar de inatividade validado/configurado.",
+        "x":  570,
+        "y":  700,
+        "wires":  [
+
+                  ]
+    },
+    {
+        "id":  "d65817aca4df215d",
+        "type":  "comment",
+        "z":  "c1a4b733ad3484b6",
+        "name":  "4. CONTEXTO DE LIFECYCLE RECEBIDO DA ACSM",
+        "info":  "A ACSM é a fonte autoritativa do lifecyclePhase. O adapter apenas consome acsm/cpslai1/lifecycle e armazena a fase em flow.cpslai1_lifecycle_phase para derivar operationalState sem misturar lifecycle, operationMode e estado operacional.",
+        "x":  300,
+        "y":  1140,
+        "wires":  [
+
+                  ]
+    },
+    {
+        "id":  "2735c31c9055787c",
+        "type":  "mqtt in",
+        "z":  "c1a4b733ad3484b6",
+        "name":  "MQTT ACSM lifecycle cpslai1",
+        "topic":  "acsm/cpslai1/lifecycle",
+        "qos":  "1",
+        "datatype":  "auto",
+        "broker":  "acsm_mqtt_broker",
+        "nl":  false,
+        "rap":  true,
+        "rh":  0,
+        "inputs":  0,
+        "x":  250,
+        "y":  1200,
+        "wires":  [
+                      [
+                          "1dc2a04008fc25d6"
+                      ]
+                  ]
+    },
+    {
+        "id":  "1dc2a04008fc25d6",
+        "type":  "function",
+        "z":  "c1a4b733ad3484b6",
+        "name":  "Store ACSM lifecyclePhase",
+        "func":  "// CPS-LAI-01 - lifecycle context recebido da ACSM\n// Fonte autoritativa: ACSM / ciclo PPU\n// Tópico: acsm/cpslai1/lifecycle\n\nlet data = msg.payload;\n\nif (Buffer.isBuffer(data)) {\n    data = data.toString(\"utf8\");\n}\n\nif (typeof data === \"string\") {\n    try {\n        data = JSON.parse(data);\n    } catch (err) {\n        node.warn(\"ACSM lifecycle payload inválido: JSON não pôde ser interpretado\");\n        return null;\n    }\n}\n\nif (!data || typeof data !== \"object\" || Array.isArray(data)) {\n    node.warn(\"ACSM lifecycle payload inválido: objeto esperado\");\n    return null;\n}\n\nif (data.cpsId \u0026\u0026 String(data.cpsId).trim().toLowerCase() !== \"cpslai1\") {\n    node.warn(\"ACSM lifecycle rejeitado: cpsId inesperado=\" + String(data.cpsId));\n    return null;\n}\n\nconst allowed = [\"plug\", \"play\", \"return\", \"unplug\"];\nconst phase = String(data.lifecyclePhase || \"\").trim().toLowerCase();\n\nif (!allowed.includes(phase)) {\n    node.warn(\"ACSM lifecycle phase rejeitada: \" + phase);\n    return null;\n}\n\nconst nowMs = Date.now();\nflow.set(\"cpslai1_lifecycle_phase\", phase);\nflow.set(\"cpslai1_lifecycle_phase_ts\", nowMs);\nflow.set(\"cpslai1_lifecycle_phase_source\", String(data.source || \"ACSM\"));\nflow.set(\"cpslai1_lifecycle_phase_message_ts\", data.timestamp || null);\n\nnode.warn(\"ACSM LIFECYCLE | cpslai1 | \" + phase);\n\nmsg.payload = {\n    cpsId: \"cpslai1\",\n    lifecyclePhase: phase,\n    source: String(data.source || \"ACSM\"),\n    sourceTimestamp: data.timestamp || null,\n    receivedAt: new Date(nowMs).toISOString()\n};\n\nreturn msg;",
+        "outputs":  1,
+        "timeout":  0,
+        "noerr":  0,
+        "initialize":  "",
+        "finalize":  "",
+        "libs":  [
+
+                 ],
+        "x":  580,
+        "y":  1200,
+        "wires":  [
+                      [
+                          "f0496f882ae95fe4"
+                      ]
+                  ]
+    },
+    {
+        "id":  "f0496f882ae95fe4",
+        "type":  "debug",
+        "z":  "c1a4b733ad3484b6",
+        "name":  "ACSM lifecycle recebido",
+        "active":  false,
+        "tosidebar":  true,
+        "console":  false,
+        "tostatus":  false,
+        "complete":  "payload",
+        "targetType":  "msg",
+        "x":  890,
+        "y":  1200,
+        "wires":  [
+
+                  ]
+    },
+    {
+        "id":  "f354a64edff9f844",
+        "type":  "inject",
+        "z":  "c1a4b733ad3484b6",
+        "name":  "RESET PRODUCTION + OEE (v4)",
+        "props":  [
+                      {
+                          "p":  "payload"
+                      },
+                      {
+                          "p":  "topic",
+                          "vt":  "str"
+                      }
+                  ],
+        "repeat":  "",
+        "crontab":  "",
+        "once":  false,
+        "onceDelay":  0.1,
+        "topic":  "",
+        "payload":  "",
+        "payloadType":  "date",
+        "x":  260,
+        "y":  1080,
+        "wires":  [
+                      [
+                          "e07b59dbdc64e181"
+                      ]
+                  ]
+    },
+    {
+        "id":  "e07b59dbdc64e181",
+        "type":  "function",
+        "z":  "c1a4b733ad3484b6",
+        "name":  "Reset production + OEE v4",
+        "func":  "// Reset SOMENTE das métricas produtivas/OEE.\n// Preserva cache OPC UA, Health, lifecycle e governance.\nconst latest = global.get(\"cpslai1_latest\") || {};\nfunction cachedBool(field) {\n    const item = latest[field];\n    return item \u0026\u0026 typeof item.value === \"boolean\" ? item.value : false;\n}\nconst baseline = {\n    PieceAtEntry: cachedBool(\"PieceAtEntry\"),\n    PieceAtMiddle: cachedBool(\"PieceAtMiddle\"),\n    PieceAtExit: cachedBool(\"PieceAtExit\")\n};\nflow.set(\"cpslai1_production_prev\", baseline);\nflow.set(\"cpslai1_current_cycle\", null);\nflow.set(\"cpslai1_production_metrics\", {\n    totalCount: 0, completedCycles: 0, incompleteCycles: 0,\n    lastCycleTimeMs: null, averageCycleTimeMs: null, cycleTimeSumMs: 0,\n    firstProductionTimestamp: null, lastProductionTimestamp: null,\n    sampleCounts: { PieceAtEntry: 0, PieceAtMiddle: 0, PieceAtExit: 0 },\n    risingEdges: { PieceAtEntry: 0, PieceAtMiddle: 0, PieceAtExit: 0 }\n});\nflow.set(\"cpslai1_oee_time\", {\n    lastTimestampMs: null, lastOperationalState: null,\n    runTimeMs: 0, stoppedTimeMs: 0, maintenanceTimeMs: 0, unknownTimeMs: 0\n});\nnode.warn(\"PRODUCTION + OEE RESET v4 | baseline=\" + JSON.stringify(baseline));\nreturn null;",
+        "outputs":  1,
+        "timeout":  0,
+        "noerr":  0,
+        "initialize":  "",
+        "finalize":  "",
+        "libs":  [
+
+                 ],
+        "x":  680,
+        "y":  1080,
+        "wires":  [
+                      [
+
+                      ]
+                  ]
+    },
+    {
+        "id":  "lai01_intervention_mqttin_20261011",
+        "type":  "mqtt in",
+        "z":  "c1a4b733ad3484b6",
+        "name":  "ALERTA — ouvir cpslai1/status",
+        "topic":  "cpslai1/status",
+        "qos":  "0",
+        "datatype":  "auto",
+        "broker":  "acsm_mqtt_broker",
+        "nl":  false,
+        "rap":  true,
+        "rh":  0,
+        "inputs":  0,
+        "x":  250,
+        "y":  1520,
+        "wires":  [
+                      [
+                          "lai01_intervention_gate_20261011"
+                      ]
+                  ]
+    },
+    {
+        "id":  "lai01_intervention_gate_20261011",
+        "type":  "function",
+        "z":  "c1a4b733ad3484b6",
+        "name":  "Intervention — 1 alerta por entrada em MANUAL",
+        "func":  "// Apenas eventos reportados pelo CPS-LAI-01\nlet status;\ntry {\n  status = typeof msg.payload === \u0027string\u0027 ? JSON.parse(msg.payload) : msg.payload;\n} catch (err) {\n  node.warn(\u0027Status MQTT inválido: \u0027 + err.message);\n  return null;\n}\n\nif (!status || status.cpsId !== \u0027cpslai1\u0027) return null;\n\n// Chaves no fluxo para controle de estado e tempo do último e-mail\nconst isAlertActive = flow.get(\u0027cpslai1_alert_intervention_active\u0027) === true;\nconst lastEmailSentAt = flow.get(\u0027cpslai1_last_email_sent_at\u0027) || 0;\n\nconst now = Date.now();\nconst EMAIL_INTERVAL_MS = 3 * 60 * 1000; // 3 minutos em milissegundos\n\n// Detecta se está em modo MANUAL\nconst isManualMode = status.operationMode === \u0027MANUAL\u0027 ||\n  status.evidence?.ManualModeSignal?.value === true;\n\nif (isManualMode) {\n  // Marca o alerta geral como ativo (para controle MQTT se necessário)\n  if (!isAlertActive) {\n    flow.set(\u0027cpslai1_alert_intervention_active\u0027, true);\n  }\n\n  // Verifica se já se passaram 3 minutos desde o último disparo de e-mail (ou se é o 1º envio)\n  const shouldSendEmail = (now - lastEmailSentAt) \u003e= EMAIL_INTERVAL_MS;\n\n  const event = {\n    schemaVersion: \u00271.0\u0027,\n    cpsId: \u0027cpslai1\u0027,\n    cpsName: \u0027CPS-LAI-01 — Distribution/Conveyor Station\u0027,\n    eventType: \u0027HUMAN_INTERVENTION_REQUIRED\u0027,\n    operationMode: \u0027MANUAL\u0027,\n    operationalState: \u0027INTERVENTION\u0027,\n    sourceTag: \u0027sys_man\u0027,\n    timestamp: new Date().toISOString(),\n    message: \u0027Preciso urgentemente manutenção técnica (alerta recorrente a cada 3 min)\u0027\n  };\n\n  const msgMqtt = { payload: JSON.stringify(event) };\n\n  if (shouldSendEmail) {\n    // Atualiza o horário do último envio de e-mail\n    flow.set(\u0027cpslai1_last_email_sent_at\u0027, now);\n\n    node.status({\n      fill: \u0027red\u0027,\n      shape: \u0027dot\u0027,\n      text: \u0027INTERVENTION — E-mail enviado (\u0027 + new Date().toLocaleTimeString(\u0027pt-BR\u0027) + \u0027)\u0027\n    });\n\n    const msgEmail = {\n      to: \u0027marcos.rodrigomomo@gmail.com\u0027,\n      topic: \u0027Intervenção humana no CPS — \u0027 + event.cpsName,\n      payload: event.message\n    };\n\n    // Dispara tanto para o MQTT quanto para o E-mail\n    return [msgMqtt, msgEmail];\n  } else {\n    // Se ainda não deu 3 minutos, envia apenas o MQTT e mantém status no nó\n    const nextInSec = Math.ceil((EMAIL_INTERVAL_MS - (now - lastEmailSentAt)) / 1000);\n    node.status({\n      fill: \u0027yellow\u0027,\n      shape: \u0027ring\u0027,\n      text: \u0027MANUAL ativo — Próximo e-mail em \u0027 + nextInSec + \u0027s\u0027\n    });\n\n    return [msgMqtt, null];\n  }\n}\n\n// Reset das variáveis ao sair do modo MANUAL\nif ([\u0027AUTOMATIC\u0027, \u0027INIT\u0027, \u0027STEP_BY_STEP\u0027].includes(status.operationMode)) {\n  flow.set(\u0027cpslai1_alert_intervention_active\u0027, false);\n  flow.set(\u0027cpslai1_last_email_sent_at\u0027, 0); // Zera o temporizador\n  if (isAlertActive) {\n    node.status({ fill: \u0027green\u0027, shape: \u0027ring\u0027, text: \u0027Rearmado após sair do MANUAL\u0027 });\n  }\n}\n\nreturn null;",
+        "outputs":  2,
+        "timeout":  0,
+        "noerr":  0,
+        "initialize":  "",
+        "finalize":  "",
+        "libs":  [
+
+                 ],
+        "x":  600,
+        "y":  1520,
+        "wires":  [
+                      [
+                          "lai01_intervention_mqttout_20261011"
+                      ],
+                      [
+                          "lai01_intervention_email_20261011"
+                      ]
+                  ]
+    },
+    {
+        "id":  "lai01_intervention_mqttout_20261011",
+        "type":  "mqtt out",
+        "z":  "c1a4b733ad3484b6",
+        "name":  "MQTT cpslai1/intervention",
+        "topic":  "cpslai1/intervention",
+        "qos":  "1",
+        "retain":  "false",
+        "respTopic":  "",
+        "contentType":  "application/json",
+        "userProps":  "",
+        "correl":  "",
+        "expiry":  "",
+        "broker":  "acsm_mqtt_broker",
+        "x":  990,
+        "y":  1480,
+        "wires":  [
+
+                  ]
+    },
+    {
+        "id":  "lai01_intervention_email_20261011",
+        "type":  "e-mail",
+        "z":  "c1a4b733ad3484b6",
+        "server":  "smtp.gmail.com",
+        "port":  "465",
+        "authtype":  "BASIC",
+        "saslformat":  false,
+        "token":  "oauth2Response.access_token",
+        "secure":  true,
+        "tls":  true,
+        "name":  "marcos.rodrigomomo@gmail.com",
+        "dname":  "E-mail intervenção (configurar autenticação)",
+        "x":  1000,
+        "y":  1560,
+        "wires":  [
+
+                  ]
+    },
+    {
+        "id":  "758a27358b467368",
+        "type":  "comment",
+        "z":  "c1a4b733ad3484b6",
+        "name":  "CPS-LAI-01 REST API (READ ONLY)",
+        "info":  "GET-only API. Reads global.cpslai1_latest, global.cpslai1_last_update_ms and global.cpslai1_opcua_status.",
+        "x":  290,
+        "y":  1660,
+        "wires":  [
+
+                  ]
+    },
+    {
+        "id":  "a1afb05089849a9f",
+        "type":  "http in",
+        "z":  "c1a4b733ad3484b6",
+        "name":  "GET /cpslai1/data",
+        "url":  "/cpslai1/data",
+        "method":  "get",
+        "upload":  false,
+        "swaggerDoc":  "",
+        "x":  240,
+        "y":  1720,
+        "wires":  [
+                      [
+                          "484d34fa4ce72eb6"
+                      ]
+                  ]
+    },
+    {
+        "id":  "484d34fa4ce72eb6",
+        "type":  "function",
+        "z":  "c1a4b733ad3484b6",
+        "name":  "Build DATA response",
+        "func":  "const latest = global.get(\"cpslai1_latest\") || {};\nconst lastMs = global.get(\"cpslai1_last_update_ms\") || 0;\nconst opcStatus = global.get(\"cpslai1_opcua_status\") || {};\n\nconst nowMs = Date.now();\nconst nowIso = new Date(nowMs).toISOString();\n\nconst ageMs = lastMs ? (nowMs - lastMs) : null;\nconst dataFresh = ageMs !== null \u0026\u0026 ageMs \u003c= 5000;\n\nfunction entry(field) {\n    return latest[field] || null;\n}\n\nfunction val(field) {\n    const e = entry(field);\n    return e \u0026\u0026 e.value !== undefined ? e.value : null;\n}\n\nmsg.statusCode = 200;\nmsg.headers = {\n    \"Content-Type\": \"application/json; charset=utf-8\",\n    \"Access-Control-Allow-Origin\": \"*\",\n    \"Cache-Control\": \"no-store\"\n};\n\nmsg.payload = {\n    schemaVersion: \"1.0\",\n    cpsId: \"cpslai1\",\n    assetName: \"DistributionConveyorStationLAI\",\n    displayName: \"CPS-LAI-01 – Distribution/Conveyor Station\",\n    source: \"OPC_UA\",\n    endpoint: \"opc.tcp://192.168.1.10:4840\",\n    timestamp: nowIso,\n\n    communication: {\n        dataFresh,\n        dataAgeMs: ageMs,\n        opcUaStatus: opcStatus\n    },\n\n    data: {\n        PieceAtEntry: val(\"PieceAtEntry\"),\n        PieceAtMiddle: val(\"PieceAtMiddle\"),\n        PieceAtExit: val(\"PieceAtExit\"),\n\n        SlideRetracted: val(\"SlideRetracted\"),\n        SlideExtended: val(\"SlideExtended\"),\n\n        MagazineFeedSensor: val(\"MagazineFeedSensor\"),\n\n        AlarmSignal: val(\"AlarmSignal\")\n    },\n\n    evidence: latest\n};\n\nreturn msg;",
+        "outputs":  1,
+        "timeout":  0,
+        "noerr":  0,
+        "initialize":  "",
+        "finalize":  "",
+        "libs":  [
+
+                 ],
+        "x":  520,
+        "y":  1720,
+        "wires":  [
+                      [
+                          "0782cd927d7b7b4b"
+                      ]
+                  ]
+    },
+    {
+        "id":  "0782cd927d7b7b4b",
+        "type":  "http response",
+        "z":  "c1a4b733ad3484b6",
+        "name":  "HTTP 200 data",
+        "statusCode":  "",
+        "headers":  {
+
+                    },
+        "x":  790,
+        "y":  1720,
+        "wires":  [
+
+                  ]
+    },
+    {
+        "id":  "a3bf345ca7ff7fe1",
+        "type":  "http in",
+        "z":  "c1a4b733ad3484b6",
+        "name":  "GET /cpslai1/status",
+        "url":  "/cpslai1/status",
+        "method":  "get",
+        "upload":  false,
+        "swaggerDoc":  "",
+        "x":  240,
+        "y":  1790,
+        "wires":  [
+                      [
+                          "9bc7c3ba98b087a4"
+                      ]
+                  ]
+    },
+    {
+        "id":  "9bc7c3ba98b087a4",
+        "type":  "function",
+        "z":  "c1a4b733ad3484b6",
+        "name":  "Build STATUS response",
+        "func":  "const latest = global.get(\"cpslai1_latest\") || {};\nconst lastMs = global.get(\"cpslai1_last_update_ms\") || 0;\nconst opcStatus = global.get(\"cpslai1_opcua_status\") || {};\nconst nowMs = Date.now();\nconst nowIso = new Date(nowMs).toISOString();\nconst ageMs = lastMs ? (nowMs - lastMs) : null;\nconst dataFresh = ageMs !== null \u0026\u0026 ageMs \u003c= 5000;\n\nfunction entry(field) {\n    return latest[field] || null;\n}\n\nfunction val(field) {\n    const e = entry(field);\n    return e \u0026\u0026 e.value !== undefined ? e.value : null;\n}\n\nmsg.statusCode = 200;\nmsg.headers = {\n    \"Content-Type\": \"application/json; charset=utf-8\",\n    \"Access-Control-Allow-Origin\": \"*\",\n    \"Cache-Control\": \"no-store\"\n};\n\n\nlet operationalState = \"UNKNOWN\";\nif (val(\"ProcessBusy\") === true) operationalState = \"BUSY\";\nelse if (val(\"ProcessBusy\") === false) operationalState = \"IDLE\";\n\nmsg.payload = {\n    schemaVersion: \"1.0\",\n    cpsId: \"cpslai1\",\n    displayName: \"CPS-LAI-01 – Distribution/Conveyor Station\",\n    timestamp: nowIso,\n    source: \"OPC_UA\",\n    operationalState,\n    autoEnabled: val(\"AutoEnabled\"),\n    startProcess: val(\"StartProcess\"),\n    processBusy: val(\"ProcessBusy\"),\n    emergencyStopInput: val(\"EmergencyStopInput\"),\n    alarmSignal: val(\"AlarmSignal\"),\n    communication: {\n        dataFresh,\n        dataAgeMs: ageMs,\n        opcUaStatus: opcStatus\n    }\n};\nreturn msg;",
+        "outputs":  1,
+        "timeout":  0,
+        "noerr":  0,
+        "initialize":  "",
+        "finalize":  "",
+        "libs":  [
+
+                 ],
+        "x":  520,
+        "y":  1790,
+        "wires":  [
+                      [
+                          "e2ca259f7c3eb68e"
+                      ]
+                  ]
+    },
+    {
+        "id":  "e2ca259f7c3eb68e",
+        "type":  "http response",
+        "z":  "c1a4b733ad3484b6",
+        "name":  "HTTP 200 status",
+        "statusCode":  "",
+        "headers":  {
+
+                    },
+        "x":  790,
+        "y":  1790,
+        "wires":  [
+
+                  ]
+    },
+    {
+        "id":  "080c80e7815d153c",
+        "type":  "http in",
+        "z":  "c1a4b733ad3484b6",
+        "name":  "GET /cpslai1/health",
+        "url":  "/cpslai1/health",
+        "method":  "get",
+        "upload":  false,
+        "swaggerDoc":  "",
+        "x":  240,
+        "y":  1860,
+        "wires":  [
+                      [
+                          "c973bd9d6226fa47"
+                      ]
+                  ]
+    },
+    {
+        "id":  "c973bd9d6226fa47",
+        "type":  "function",
+        "z":  "c1a4b733ad3484b6",
+        "name":  "Build HEALTH response",
+        "func":  "const latest = global.get(\"cpslai1_latest\") || {};\nconst lastMs = global.get(\"cpslai1_last_update_ms\") || 0;\nconst opcStatus = global.get(\"cpslai1_opcua_status\") || {};\nconst nowMs = Date.now();\nconst nowIso = new Date(nowMs).toISOString();\nconst ageMs = lastMs ? (nowMs - lastMs) : null;\nconst dataFresh = ageMs !== null \u0026\u0026 ageMs \u003c= 5000;\n\nfunction entry(field) {\n    return latest[field] || null;\n}\n\nfunction val(field) {\n    const e = entry(field);\n    return e \u0026\u0026 e.value !== undefined ? e.value : null;\n}\n\nmsg.statusCode = 200;\nmsg.headers = {\n    \"Content-Type\": \"application/json; charset=utf-8\",\n    \"Access-Control-Allow-Origin\": \"*\",\n    \"Cache-Control\": \"no-store\"\n};\n\n\nmsg.payload = {\n    schemaVersion: \"1.0\",\n    cpsId: \"cpslai1\",\n    displayName: \"CPS-LAI-01 – Distribution/Conveyor Station\",\n    timestamp: nowIso,\n    health: null,\n    current: null,\n    score: null,\n    healthState: \"NOT_DERIVED\",\n    state: \"NOT_DERIVED\",\n    communication: {\n        dataFresh,\n        dataAgeMs: ageMs,\n        opcUaStatus: opcStatus\n    },\n    note: \"Machine health intentionally not derived until validated health semantics and rules are available.\"\n};\nreturn msg;",
+        "outputs":  1,
+        "timeout":  0,
+        "noerr":  0,
+        "initialize":  "",
+        "finalize":  "",
+        "libs":  [
+
+                 ],
+        "x":  520,
+        "y":  1860,
+        "wires":  [
+                      [
+                          "a150d4ca502bf5f9"
+                      ]
+                  ]
+    },
+    {
+        "id":  "a150d4ca502bf5f9",
+        "type":  "http response",
+        "z":  "c1a4b733ad3484b6",
+        "name":  "HTTP 200 health",
+        "statusCode":  "",
+        "headers":  {
+
+                    },
+        "x":  790,
+        "y":  1860,
+        "wires":  [
+
+                  ]
+    },
+    {
+        "id":  "14382fb422e8439e",
+        "type":  "http in",
+        "z":  "c1a4b733ad3484b6",
+        "name":  "GET /cpslai1/oee",
+        "url":  "/cpslai1/oee",
+        "method":  "get",
+        "upload":  false,
+        "swaggerDoc":  "",
+        "x":  240,
+        "y":  1930,
+        "wires":  [
+                      [
+                          "35604283d3490c9c"
+                      ]
+                  ]
+    },
+    {
+        "id":  "35604283d3490c9c",
+        "type":  "function",
+        "z":  "c1a4b733ad3484b6",
+        "name":  "Build OEE response",
+        "func":  "const latest = global.get(\"cpslai1_latest\") || {};\nconst lastMs = global.get(\"cpslai1_last_update_ms\") || 0;\nconst opcStatus = global.get(\"cpslai1_opcua_status\") || {};\nconst nowMs = Date.now();\nconst nowIso = new Date(nowMs).toISOString();\nconst ageMs = lastMs ? (nowMs - lastMs) : null;\nconst dataFresh = ageMs !== null \u0026\u0026 ageMs \u003c= 5000;\n\nfunction entry(field) {\n    return latest[field] || null;\n}\n\nfunction val(field) {\n    const e = entry(field);\n    return e \u0026\u0026 e.value !== undefined ? e.value : null;\n}\n\nmsg.statusCode = 200;\nmsg.headers = {\n    \"Content-Type\": \"application/json; charset=utf-8\",\n    \"Access-Control-Allow-Origin\": \"*\",\n    \"Cache-Control\": \"no-store\"\n};\n\n\nmsg.payload = {\n    schemaVersion: \"1.0\",\n    cpsId: \"cpslai1\",\n    displayName: \"CPS-LAI-01 – Distribution/Conveyor Station\",\n    timestamp: nowIso,\n    oee: null,\n    current: null,\n    availability: null,\n    performance: null,\n    quality: null,\n    status: \"NOT_COMPUTED\",\n    calculationState: \"NOT_COMPUTED\",\n    note: \"OEE not computed: validated Availability, Performance and Quality inputs are not yet available.\"\n};\nreturn msg;",
+        "outputs":  1,
+        "timeout":  0,
+        "noerr":  0,
+        "initialize":  "",
+        "finalize":  "",
+        "libs":  [
+
+                 ],
+        "x":  520,
+        "y":  1930,
+        "wires":  [
+                      [
+                          "206524a29a7338e7"
+                      ]
+                  ]
+    },
+    {
+        "id":  "206524a29a7338e7",
+        "type":  "http response",
+        "z":  "c1a4b733ad3484b6",
+        "name":  "HTTP 200 oee",
+        "statusCode":  "",
+        "headers":  {
+
+                    },
+        "x":  790,
+        "y":  1930,
+        "wires":  [
+
+                  ]
+    },
+    {
+        "id":  "6788b131eb27510e",
+        "type":  "http in",
+        "z":  "c1a4b733ad3484b6",
+        "name":  "GET /cpslai1/description",
+        "url":  "/cpslai1/description",
+        "method":  "get",
+        "upload":  false,
+        "swaggerDoc":  "",
+        "x":  240,
+        "y":  2000,
+        "wires":  [
+                      [
+                          "cec87ce2108519db"
+                      ]
+                  ]
+    },
+    {
+        "id":  "cec87ce2108519db",
+        "type":  "function",
+        "z":  "c1a4b733ad3484b6",
+        "name":  "Build DESCRIPTION response",
+        "func":  "const latest = global.get(\"cpslai1_latest\") || {};\nconst lastMs = global.get(\"cpslai1_last_update_ms\") || 0;\nconst opcStatus = global.get(\"cpslai1_opcua_status\") || {};\nconst nowMs = Date.now();\nconst nowIso = new Date(nowMs).toISOString();\nconst ageMs = lastMs ? (nowMs - lastMs) : null;\nconst dataFresh = ageMs !== null \u0026\u0026 ageMs \u003c= 5000;\n\nfunction entry(field) {\n    return latest[field] || null;\n}\n\nfunction val(field) {\n    const e = entry(field);\n    return e \u0026\u0026 e.value !== undefined ? e.value : null;\n}\n\nmsg.statusCode = 200;\nmsg.headers = {\n    \"Content-Type\": \"application/json; charset=utf-8\",\n    \"Access-Control-Allow-Origin\": \"*\",\n    \"Cache-Control\": \"no-store\"\n};\n\n\nmsg.payload = {\n    schemaVersion: \"1.0\",\n    cpsId: \"cpslai1\",\n    formalId: \"CPS-LAI-01\",\n    assetName: \"DistributionConveyorStationLAI\",\n    displayName: \"CPS-LAI-01 – Distribution/Conveyor Station\",\n    assetType: \"Distribution/Conveyor Station\",\n    controller: {\n        manufacturer: \"Siemens\",\n        family: \"SIMATIC S7-1500\",\n        model: \"CPU 1512C-1 PN\",\n        ipAddress: \"192.168.1.10\",\n        subnetMask: \"255.255.255.0\"\n    },\n    integration: {\n        adapter: \"Node-RED\",\n        opcUaEndpoint: \"opc.tcp://192.168.1.10:4840\",\n        mqttBroker: \"localhost:1883\",\n        baseTopic: \"cpslai1\",\n        accessMode: \"READ_ONLY\"\n    },\n    timestamp: nowIso\n};\nreturn msg;",
+        "outputs":  1,
+        "timeout":  0,
+        "noerr":  0,
+        "initialize":  "",
+        "finalize":  "",
+        "libs":  [
+
+                 ],
+        "x":  520,
+        "y":  2000,
+        "wires":  [
+                      [
+                          "cd77ca3299936d0f"
+                      ]
+                  ]
+    },
+    {
+        "id":  "cd77ca3299936d0f",
+        "type":  "http response",
+        "z":  "c1a4b733ad3484b6",
+        "name":  "HTTP 200 description",
+        "statusCode":  "",
+        "headers":  {
+
+                    },
+        "x":  790,
+        "y":  2000,
+        "wires":  [
+
+                  ]
+    },
+    {
+        "id":  "22ac8c118cb70fe5",
+        "type":  "http in",
+        "z":  "c1a4b733ad3484b6",
+        "name":  "GET /cpslai1/summary",
+        "url":  "/cpslai1/summary",
+        "method":  "get",
+        "upload":  false,
+        "swaggerDoc":  "",
+        "x":  240,
+        "y":  2070,
+        "wires":  [
+                      [
+                          "7aa30c33266738ce"
+                      ]
+                  ]
+    },
+    {
+        "id":  "7aa30c33266738ce",
+        "type":  "function",
+        "z":  "c1a4b733ad3484b6",
+        "name":  "Build SUMMARY response",
+        "func":  "const latest = global.get(\"cpslai1_latest\") || {};\nconst lastMs = global.get(\"cpslai1_last_update_ms\") || 0;\nconst opcStatus = global.get(\"cpslai1_opcua_status\") || {};\nconst nowMs = Date.now();\nconst nowIso = new Date(nowMs).toISOString();\nconst ageMs = lastMs ? (nowMs - lastMs) : null;\nconst dataFresh = ageMs !== null \u0026\u0026 ageMs \u003c= 5000;\n\nfunction entry(field) {\n    return latest[field] || null;\n}\n\nfunction val(field) {\n    const e = entry(field);\n    return e \u0026\u0026 e.value !== undefined ? e.value : null;\n}\n\nmsg.statusCode = 200;\nmsg.headers = {\n    \"Content-Type\": \"application/json; charset=utf-8\",\n    \"Access-Control-Allow-Origin\": \"*\",\n    \"Cache-Control\": \"no-store\"\n};\n\n\nlet operationalState = \"UNKNOWN\";\nif (val(\"ProcessBusy\") === true) operationalState = \"BUSY\";\nelse if (val(\"ProcessBusy\") === false) operationalState = \"IDLE\";\n\nmsg.payload = {\n    schemaVersion: \"1.0\",\n    cpsId: \"cpslai1\",\n    assetName: \"DistributionConveyorStationLAI\",\n    displayName: \"CPS-LAI-01 – Distribution/Conveyor Station\",\n    source: \"OPC_UA\",\n    endpoint: \"opc.tcp://192.168.1.10:4840\",\n    timestamp: nowIso,\n    operationalState,\n    healthState: \"NOT_DERIVED\",\n    oeeStatus: \"NOT_COMPUTED\",\n    communication: {\n        dataFresh,\n        dataAgeMs: ageMs,\n        opcUaStatus: opcStatus\n    },\n    data: {\n        PieceAtEntry: val(\"PieceAtEntry\"),\n        PieceAtMiddle: val(\"PieceAtMiddle\"),\n        PieceAtExit: val(\"PieceAtExit\"),\n        SlideRetracted: val(\"SlideRetracted\"),\n        SlideExtended: val(\"SlideExtended\"),\n        MagazineEmpty: val(\"MagazineEmpty\"),\n        EmergencyStopInput: val(\"EmergencyStopInput\"),\n        AutoEnabled: val(\"AutoEnabled\"),\n        StartProcess: val(\"StartProcess\"),\n        ProcessBusy: val(\"ProcessBusy\"),\n        AlarmSignal: val(\"AlarmSignal\")\n    }\n};\nreturn msg;",
+        "outputs":  1,
+        "timeout":  0,
+        "noerr":  0,
+        "initialize":  "",
+        "finalize":  "",
+        "libs":  [
+
+                 ],
+        "x":  520,
+        "y":  2070,
+        "wires":  [
+                      [
+                          "8d5f24afac286ad8"
+                      ]
+                  ]
+    },
+    {
+        "id":  "8d5f24afac286ad8",
+        "type":  "http response",
+        "z":  "c1a4b733ad3484b6",
+        "name":  "HTTP 200 summary",
+        "statusCode":  "",
+        "headers":  {
+
+                    },
+        "x":  790,
+        "y":  2070,
+        "wires":  [
+
+                  ]
+    },
+    {
+        "id":  "dc008641477e40fc",
+        "type":  "comment",
+        "z":  "c1a4b733ad3484b6",
+        "name":  "CPS-LAI-01 Runtime History (READ ONLY)",
+        "info":  "Samples global.cpslai1_latest every 5 s and keeps the last 300 samples in global context.",
+        "x":  310,
+        "y":  2180,
+        "wires":  [
+
+                  ]
+    },
+    {
+        "id":  "6f6503e065ee4c17",
+        "type":  "inject",
+        "z":  "c1a4b733ad3484b6",
+        "name":  "Sample real cache every 5 s",
+        "props":  [
+                      {
+                          "p":  "payload"
+                      },
+                      {
+                          "p":  "topic",
+                          "vt":  "str"
+                      }
+                  ],
+        "repeat":  "5",
+        "crontab":  "",
+        "once":  true,
+        "onceDelay":  "1",
+        "topic":  "",
+        "payload":  "",
+        "payloadType":  "date",
+        "x":  260,
+        "y":  2250,
+        "wires":  [
+                      [
+                          "e370e22ebfd0f657"
+                      ]
+                  ]
+    },
+    {
+        "id":  "e370e22ebfd0f657",
+        "type":  "function",
+        "z":  "c1a4b733ad3484b6",
+        "name":  "Store CPS-LAI-01 history sample",
+        "func":  "const latest = global.get(\"cpslai1_latest\") || {};\nconst lastMs = global.get(\"cpslai1_last_update_ms\") || 0;\n\nif (!latest || Object.keys(latest).length === 0) {\n    return null;\n}\n\nfunction val(field) {\n    const e = latest[field];\n    return e \u0026\u0026 e.value !== undefined ? e.value : null;\n}\n\nconst sample = {\n    timestamp: new Date().toISOString(),\n    sourceTimestamp: latest.PieceAtEntry?.sourceTimestamp || null,\n    cpsId: \"cpslai1\",\n    source: \"OPC_UA\",\n    PieceAtEntry: val(\"PieceAtEntry\"),\n    PieceAtMiddle: val(\"PieceAtMiddle\"),\n    PieceAtExit: val(\"PieceAtExit\"),\n    SlideRetracted: val(\"SlideRetracted\"),\n    SlideExtended: val(\"SlideExtended\"),\n    MagazineEmpty: val(\"MagazineEmpty\"),\n    EmergencyStopInput: val(\"EmergencyStopInput\"),\n    AutoEnabled: val(\"AutoEnabled\"),\n    StartProcess: val(\"StartProcess\"),\n    ProcessBusy: val(\"ProcessBusy\"),\n    AlarmSignal: val(\"AlarmSignal\"),\n    dataAgeMs: lastMs ? Date.now() - lastMs : null\n};\n\nlet history = global.get(\"cpslai1_history\") || [];\nhistory.push(sample);\n\n// Ring buffer: keep last 300 samples (at 5 s ≈ 25 min)\nif (history.length \u003e 300) {\n    history = history.slice(history.length - 300);\n}\n\nglobal.set(\"cpslai1_history\", history);\nreturn null;",
+        "outputs":  1,
+        "timeout":  0,
+        "noerr":  0,
+        "initialize":  "",
+        "finalize":  "",
+        "libs":  [
+
+                 ],
+        "x":  570,
+        "y":  2250,
+        "wires":  [
+                      [
+
+                      ]
+                  ]
+    },
+    {
+        "id":  "806b8dc494d6b9f7",
+        "type":  "http in",
+        "z":  "c1a4b733ad3484b6",
+        "name":  "GET /cpslai1/history",
+        "url":  "/cpslai1/history",
+        "method":  "get",
+        "upload":  false,
+        "swaggerDoc":  "",
+        "x":  260,
+        "y":  2350,
+        "wires":  [
+                      [
+                          "bc53b0955f7c5f23"
+                      ]
+                  ]
+    },
+    {
+        "id":  "bc53b0955f7c5f23",
+        "type":  "function",
+        "z":  "c1a4b733ad3484b6",
+        "name":  "Build HISTORY response",
+        "func":  "const history = global.get(\"cpslai1_history\") || [];\n\nlet limit = 100;\ntry {\n    const raw = msg.req?.query?.limit;\n    if (raw !== undefined) {\n        const parsed = Number(raw);\n        if (Number.isFinite(parsed) \u0026\u0026 parsed \u003e 0) {\n            limit = Math.min(Math.floor(parsed), 300);\n        }\n    }\n} catch (e) {}\n\nconst selected = history.slice(-limit);\n\nmsg.statusCode = 200;\nmsg.headers = {\n    \"Content-Type\": \"application/json; charset=utf-8\",\n    \"Access-Control-Allow-Origin\": \"*\",\n    \"Cache-Control\": \"no-store\"\n};\n\nmsg.payload = {\n    schemaVersion: \"1.0\",\n    cpsId: \"cpslai1\",\n    displayName: \"CPS-LAI-01 – Distribution/Conveyor Station\",\n    source: \"OPC_UA\",\n    generatedAt: new Date().toISOString(),\n    count: selected.length,\n    totalBuffered: history.length,\n    samplingPeriodSeconds: 5,\n    maxBufferedSamples: 300,\n    history: selected\n};\n\nreturn msg;",
+        "outputs":  1,
+        "timeout":  0,
+        "noerr":  0,
+        "initialize":  "",
+        "finalize":  "",
+        "libs":  [
+
+                 ],
+        "x":  550,
+        "y":  2350,
+        "wires":  [
+                      [
+                          "7aaf1734931c70cb"
+                      ]
+                  ]
+    },
+    {
+        "id":  "7aaf1734931c70cb",
+        "type":  "http response",
+        "z":  "c1a4b733ad3484b6",
+        "name":  "HTTP 200 history",
+        "statusCode":  "",
+        "headers":  {
+
+                    },
+        "x":  800,
+        "y":  2350,
+        "wires":  [
+
+                  ]
+    },
+    {
+        "id":  "cpslai1_opc_endpoint",
+        "type":  "OpcUa-Endpoint",
+        "endpoint":  "opc.tcp://192.168.1.10:4840",
+        "secpol":  "None",
+        "secmode":  "None",
+        "none":  true,
+        "login":  false
+    },
+    {
+        "id":  "acsm_mqtt_broker",
+        "type":  "mqtt-broker",
+        "name":  "ACSM Mosquitto localhost",
+        "broker":  "localhost",
+        "port":  "1883",
+        "clientid":  "nodered-cpslai2-alert",
+        "autoConnect":  true,
+        "usetls":  false,
+        "protocolVersion":  "4",
+        "keepalive":  "60",
+        "cleansession":  true,
+        "autoUnsubscribe":  true,
+        "birthTopic":  "",
+        "birthQos":  "0",
+        "birthPayload":  "",
+        "birthMsg":  {
+
+                     },
+        "closeTopic":  "",
+        "closeQos":  "0",
+        "closePayload":  "",
+        "closeMsg":  {
+
+                     },
+        "willTopic":  "",
+        "willQos":  "0",
+        "willPayload":  "",
+        "willMsg":  {
+
+                    },
+        "userProps":  "",
+        "sessionExpiry":  ""
+    }
+]

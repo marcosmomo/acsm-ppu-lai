@@ -1,0 +1,7 @@
+**
+!services/
+!services/cps-lai-01-cognitive/
+!services/cps-lai-01-cognitive/**
+!lib/
+!lib/analytics/
+!lib/analytics/cpsLai1PhysicalAnalytics.mjs

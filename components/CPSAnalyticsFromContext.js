@@ -3,6 +3,10 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useCPSContext } from '../context/CPSContext';
 import CPSDashboard from './CPSDashboard';
+import {
+  getPhysicalContractState,
+  getPhysicalContractFreshness,
+} from '../lib/acsm/physicalIndicatorContracts.mjs';
 import GenerativeAIInterpretationPanel from './GenerativeAIInterpretationPanel';
 import {
   getActiveAcsmConfig,
@@ -56,6 +60,8 @@ export default function CPSAnalyticsFromContext({
     cpsAnalytics = {},
     cpsAdaptiveIntelligence = {},
     getCanonicalOperationalState,
+    configurePhysicalOee,
+    mqttConnected,
   } = useCPSContext();
   const lastLevel1SnapshotSignatureRef = useRef('');
   const lastLevel1CategoricalSignatureRef = useRef('');
@@ -112,6 +118,85 @@ export default function CPSAnalyticsFromContext({
     );
   }, [addedCPS, availableCPS, effectiveCpsId, playPhaseCPS]);
   const hasData = Object.keys(analytics).length > 0;
+  const isPhysicalLai = ['cpslai1', 'cpslai2', 'cpslai3'].includes(effectiveCpsId);
+  const isCanonicalPhysicalCps = ['cpslai2', 'cpslai3'].includes(effectiveCpsId);
+
+  // Presentation-only projection. No modification of lifecycle or persisted state.
+  const dashboardCps = useMemo(() => {
+    if (!isCanonicalPhysicalCps || !cps) return cps;
+
+    const monitoring = cps.physicalMonitoring || {};
+    const state = getPhysicalContractState(monitoring);
+
+    const ready =
+      state.fresh === true &&
+      monitoring.fresh !== false &&
+      state.acquisitionState === 'GOOD';
+
+    const operational = monitoring.oee?.operationalOee;
+
+    const oeeCurrent =
+      ready &&
+      state.contractFreshness?.oee?.fresh === true &&
+      operational?.calculationType === 'OPERATIONAL_OEE_PROXY' &&
+      operational?.validity?.evidenceCurrent === true;
+
+    const metrics = oeeCurrent ? operational?.oee || {} : {};
+    const health = monitoring.health;
+
+    const healthCurrent =
+      ready &&
+      state.contractFreshness?.health?.fresh === true &&
+      health?.healthType === 'QUALIFIED_PHYSICAL_OPERATIONAL_HEALTH' &&
+      health?.method === 'UNWEIGHTED_QUALIFIED_PHYSICAL_CRITERIA_RATIO_V1' &&
+      health?.validity?.evidenceCurrent === true;
+
+    const score = healthCurrent
+      ? health?.score ?? health?.health ?? health?.current ?? null
+      : null;
+
+    const data = monitoring.data;
+
+    const dataCurrent = ready && getPhysicalContractFreshness({
+      physicalEvidenceAt: data?.acquiredAt ?? data?.collectedAt
+    }).fresh;
+
+    return {
+      ...cps,
+      oee: {
+        value: metrics.current ?? null,
+        current: metrics.current ?? null,
+        availability: metrics.availability ?? null,
+        performance: metrics.performance ?? null,
+        quality: metrics.quality ?? null,
+        calculationState: operational?.calculationState ?? 'INSUFFICIENT_EVIDENCE',
+        lastUpdate: oeeCurrent
+          ? operational?.validity?.calculatedAt ?? null
+          : null
+      },
+      health: {
+        ...(healthCurrent ? health : {}),
+        score,
+        label: healthCurrent
+          ? health?.healthState ?? 'UNKNOWN'
+          : 'UNAVAILABLE',
+        lastUpdate: healthCurrent
+          ? health?.lastValidAt ?? health?.calculatedAt ?? null
+          : null
+      },
+      operationalData: dataCurrent
+        ? { ...data.data, operationMode: data.operationMode }
+        : {},
+      globalState: {
+        ...(cps.globalState || {}),
+        healthScore: score,
+        healthLabel: healthCurrent ? health?.healthState : 'UNAVAILABLE',
+        lastUpdate: ready ? state.evidenceAt : null
+      }
+    };
+  }, [cps, isCanonicalPhysicalCps]);
+
+  const dashboardAnalytics = isCanonicalPhysicalCps ? {} : analytics;
   const safeTitle = sanitizeTextEncoding(title, { fallback: 'OEE & Learning' });
   const level1KnowledgePackage = useMemo(
     () =>
@@ -166,10 +251,18 @@ export default function CPSAnalyticsFromContext({
   }, []);
 
   useEffect(() => {
+    // CPS-LAI-01 physical Analytics is descriptive-only in this stage. It must
+    // not create cognitive/HCM knowledge from unvalidated learning outputs.
+    if (isPhysicalLai) return undefined;
     if (!level1CognitiveSignature) return;
     const persistenceInput = level1PersistenceInputRef.current;
     if (!persistenceInput) return;
-    const { analytics, effectiveCpsId, level1KnowledgePackage, cps } = persistenceInput;
+    const {
+      analytics,
+      effectiveCpsId: persistenceCpsId,
+      level1KnowledgePackage,
+      cps,
+    } = persistenceInput;
     const oee = analytics?.oee || {};
     const learning = analytics?.learning || {};
     const reasoning = analytics?.reasoning || {};
@@ -179,16 +272,16 @@ export default function CPSAnalyticsFromContext({
       analytics?.basis ||
       analytics?.timeSeriesFeatures?.quickSignals ||
       {};
-    const source = effectiveCpsId;
+    const source = persistenceCpsId;
     const confidence =
       level1KnowledgePackage.confidence ?? learning?.confidence ?? analytics?.confidence ?? null;
     const riskLevel =
       level1KnowledgePackage.riskLevel ?? analytics?.riskLevel ?? learning?.riskLevel ?? null;
-    const health = effectiveCpsId === 'cpslai1' ? normalizeCpsLai1Health(cps?.health) : null;
-    const prediction = effectiveCpsId === 'cpslai1'
+    const health = persistenceCpsId === 'cpslai1' ? normalizeCpsLai1Health(cps?.health) : null;
+    const prediction = persistenceCpsId === 'cpslai1'
       ? normalizeCpsLai1Prediction(analytics?.prediction)
       : null;
-    const provenance = effectiveCpsId === 'cpslai1'
+    const provenance = persistenceCpsId === 'cpslai1'
       ? buildCpsLai1CognitiveProvenance(analytics)
       : null;
 
@@ -317,7 +410,7 @@ export default function CPSAnalyticsFromContext({
       }
     };
 
-    const isCpsLai1 = effectiveCpsId === 'cpslai1';
+    const isCpsLai1 = persistenceCpsId === 'cpslai1';
     const gate = isCpsLai1
       ? evaluateLevel1Persistence({
           semanticSignature: level1CognitiveSignature,
@@ -366,7 +459,7 @@ export default function CPSAnalyticsFromContext({
     }
   }, [effectiveCpsId]);
 
-  if (!hasData && effectiveCpsId !== 'cpslai1') {
+  if (!hasData && !isPhysicalLai) {
     return (
       <div
         style={{
@@ -446,14 +539,15 @@ export default function CPSAnalyticsFromContext({
 
   return (
     <div style={{ marginBottom: 12, display: 'grid', gap: 12 }}>
+
       <CPSDashboard
         cpsId={effectiveCpsId}
-        cps={cps}
-        analytics={analytics}
+        cps={dashboardCps}
+        analytics={dashboardAnalytics}
         adaptiveIntelligence={adaptiveIntelligence}
         getCanonicalOperationalState={getCanonicalOperationalState}
       />
-      {hasData && deferredEnhancementsReady && <GenerativeAIInterpretationPanel
+      {!isPhysicalLai && hasData && deferredEnhancementsReady && <GenerativeAIInterpretationPanel
         level="level1"
         contextType="operational"
         knowledgePackage={level1KnowledgePackage}
@@ -461,7 +555,7 @@ export default function CPSAnalyticsFromContext({
         outputType="summary"
         title="Generative AI Interpretation - Level 1 Operational Intelligence"
       />}
-      {hasData && <div style={{ color: '#64748b', fontSize: 12, fontWeight: 800 }}>
+      {!isPhysicalLai && hasData && <div style={{ color: '#64748b', fontSize: 12, fontWeight: 800 }}>
         Cognitive Memory: {level1MemorySamples} snapshots | HCM: {hcmPersistence.status}
         {hcmPersistence.repositoryId ? ` (${hcmPersistence.repositoryId})` : ''}
         {hcmPersistence.status === 'error' ? ` — ${hcmPersistence.error}` : ''}

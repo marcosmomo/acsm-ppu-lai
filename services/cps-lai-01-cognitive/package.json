@@ -6,6 +6,9 @@
   "type": "module",
   "scripts": {
     "start": "node index.js",
+    "replay:historical": "node historicalReplay.mjs",
+    "evaluate:historical": "node historicalReplayEvaluation.mjs",
+    "experiment:selective-governance": "node selectiveGovernanceExperiment.mjs",
     "test": "node --test test/*.test.mjs"
   },
   "engines": {

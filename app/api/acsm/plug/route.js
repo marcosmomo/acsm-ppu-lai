@@ -21,13 +21,12 @@ import {
 import { sanitizeOutboxError } from '../../../../lib/acsm/ppuOutbox.mjs';
 import { publishPendingPpuEventsWithLocalClient } from '../../../../lib/acsm/ppuMqttPublisher.mjs';
 import { createPlugPostHandler } from '../../../../lib/acsm/plugPostHandler.mjs';
-import { enrichPlugStateWithSemanticIdentification } from '../../../../lib/acsm/cpsSemanticIdentification.mjs';
+import { identifyCpsSemantics } from '../../../../lib/acsm/cpsSemanticIdentification.mjs';
 
 export const dynamic = 'force-dynamic';
 
 export async function GET() {
-  const state = await enrichPlugStateWithSemanticIdentification(getPlugState());
-  return NextResponse.json(state, { headers: { 'Cache-Control': 'no-store' } });
+  return NextResponse.json(getPlugState(), { headers: { 'Cache-Control': 'no-store' } });
 }
 
 const post = createPlugPostHandler({
@@ -42,12 +41,22 @@ const post = createPlugPostHandler({
   enqueuePpuOutboxEvent,
   buildPlugRequestedPpuEvent,
   sanitizeOutboxError,
+  identifyCpsSemantics,
   isEvolutionRequested: () => process.env.ACSM_EVOLUTION_OBSERVER_ENABLED != null &&
     process.env.ACSM_EVOLUTION_OBSERVER_ENABLED !== 'false',
 });
 
 export async function POST(request) {
-  const requested = await request.clone().json().catch(() => null);
+  let requested;
+  try {
+    requested = await request.json();
+  } catch (error) {
+    return NextResponse.json({
+      ok: false,
+      reason: 'INVALID_REQUEST_BODY',
+      error: error?.message || 'The request body is not valid JSON.',
+    }, { status: 400, headers: { 'Cache-Control': 'no-store' } });
+  }
   const transition = requested?.lifecycleTransition;
   const phase = String(transition?.phase || '').toLowerCase();
   let unplugContext = null;
@@ -102,8 +111,12 @@ export async function POST(request) {
       console.error('[PPU_OUTBOX_PUBLICATION_FAILED]', sanitizeOutboxError(error));
     }
   }
-  const response = await post(request);
-  const result = await response.clone().json().catch(() => null);
+  // The body is consumed exactly once above. The injectable handler receives
+  // the already parsed value and cannot consume the NextRequest a second time.
+  const response = await post({ json: async () => requested });
+  const resultText = await response.clone().text().catch(() => '');
+  let result = null;
+  try { result = resultText ? JSON.parse(resultText) : null; } catch { /* preserve original HTTP response */ }
   if (unplugContext) {
     try {
       const outcome = buildUnplugOutcomePpuEvent({

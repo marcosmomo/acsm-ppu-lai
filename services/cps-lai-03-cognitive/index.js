@@ -1,7 +1,9 @@
 import { createCognitiveContract, createRuntime, ExperimentalCognitiveAnalysis, normalizeOeeEvidence } from '../cps-lai-cognitive-common/cognitiveService.js';
 import { fileURLToPath } from 'node:url';
+import { getCognitiveProfile } from '../../lib/cognitive/cognitiveProfiles.mjs';
 
-export const CONTRACT = createCognitiveContract({ cpsId: 'cpslai3', station: 'Sorting Station' });
+export const COGNITIVE_PROFILE = getCognitiveProfile('cpslai3');
+export const CONTRACT = createCognitiveContract({ cpsId: 'cpslai3', station: 'Sorting Station', profile: COGNITIVE_PROFILE });
 const normalizeAnalyticalOrigin = (input) => {
   const payload = Buffer.isBuffer(input) ? JSON.parse(input.toString('utf8'))
     : typeof input === 'string' ? JSON.parse(input) : structuredClone(input);

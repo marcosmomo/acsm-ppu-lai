@@ -17,8 +17,14 @@ import AdaptiveTimeline from './AdaptiveTimeline';
 import HistoryRecordsButton from './HistoryRecordsButton';
 import HCMOperationalControls from './HCMOperationalControls';
 import DecisionSupportRecommendationsPanel from './DecisionSupportRecommendationsPanel';
+import CpsLai1PhysicalAnalytics from './CpsLai1PhysicalAnalytics';
+import CognitiveArchitectureReadiness from './CognitiveArchitectureReadiness';
 import styles from './CPSDashboard.module.css';
 import { sanitizeTextEncoding } from '../lib/text/sanitizeTextEncoding';
+import {
+  deriveCpsLai1PhysicalProductionActivity,
+  formatPhysicalTimestamp,
+} from '../lib/analytics/cpsLai1PhysicalPresentation.mjs';
 import { buildCognitiveTrace, findCpsEpisode } from '../lib/hcm/cognitiveTrace.mjs';
 import {
   selectLearningEvidence,
@@ -221,12 +227,15 @@ const operationFieldConfig = {
     { label: 'Piece At Exit', keys: ['PieceAtExit'] },
     { label: 'Slide Retracted', keys: ['SlideRetracted'] },
     { label: 'Slide Extended', keys: ['SlideExtended'] },
-    { label: 'Alarm Signal', keys: ['AlarmSignal'] },
-    { label: 'Total Count', keys: ['totalCount'], formatter: (value) => formatNumber(value, 0) },
+    { label: 'Alarm Signal — Unvalidated Semantics', keys: ['AlarmSignal'] },
+    { label: 'Total Count', keys: ['cumulativeTotalCountSinceReset', 'totalCount'], formatter: (value) => formatNumber(value, 0) },
     { label: 'Completed Cycles', keys: ['completedCycles'], formatter: (value) => formatNumber(value, 0) },
     { label: 'Incomplete Cycles', keys: ['incompleteCycles'], formatter: (value) => formatNumber(value, 0) },
     { label: 'Last Cycle Time', keys: ['lastCycleTimeMs'], formatter: formatMs },
     { label: 'Average Cycle Time', keys: ['averageCycleTimeMs'], formatter: formatMs },
+    { label: 'First Production Timestamp', keys: ['firstProductionTimestamp'], formatter: formatPhysicalTimestamp },
+    { label: 'Last Production Timestamp', keys: ['lastProductionTimestamp'], formatter: formatPhysicalTimestamp },
+    { label: 'Last Update', keys: ['lastUpdate'], formatter: formatPhysicalTimestamp },
   ],
   cps1: [
     { label: 'Tip Temperature', keys: ['tipTemperature', 'tempPontaSolda', 'currentTemperature'] },
@@ -252,15 +261,25 @@ const operationFieldConfig = {
 };
 
 const getOperationalRows = (cpsId, cps = {}, analytics = {}) => {
+  const normalizedCpsId = String(cpsId || '').toLowerCase();
   const data = {
     ...(analytics?.telemetry || {}),
     ...(analytics?.features || {}),
+    ...(cps?.oee?.operationalEnvelope?.production || {}),
     ...(cps?.production || {}),
-    ...(cps?.operationalData || {}),
   };
-  const configured = operationFieldConfig[cpsId] || [];
+  Object.entries(cps?.operationalData || {}).forEach(([key, value]) => {
+    if (hasValue(value)) data[key] = value;
+  });
+  const configured = operationFieldConfig[normalizedCpsId] || [];
   const usedKeys = new Set();
-  const rows = configured
+  const rows = normalizedCpsId === 'cpslai1'
+    ? [{
+        label: 'Physical Production Activity',
+        value: deriveCpsLai1PhysicalProductionActivity({ oee: cps?.oee, health: cps?.health }),
+      }]
+    : [];
+  const configuredRows = configured
     .map(({ label, keys, formatter = compactValue }) => {
       const key = keys.find((candidate) => hasValue(data?.[candidate]));
       if (!key) return null;
@@ -268,13 +287,18 @@ const getOperationalRows = (cpsId, cps = {}, analytics = {}) => {
       return { label, value: formatter(data[key]) };
     })
     .filter(Boolean);
+  rows.push(...configuredRows);
 
   const usedLabels = new Set(rows.map((row) => row.label));
   Object.entries(data).forEach(([key, value]) => {
     if (!hasValue(value) || typeof value === 'object' || usedKeys.has(key)) return;
+    if (normalizedCpsId === 'cpslai1' && key === 'physicalOperationalState') return;
     const label = labelize(key);
     if (usedLabels.has(label) || key === 'operationMode') return;
-    rows.push({ label, value: compactValue(value) });
+    const displayValue = key === 'evidenceStatus'
+      ? `${labelize(value)} (${String(value)})`
+      : compactValue(value);
+    rows.push({ label, value: displayValue });
   });
 
   return rows;
@@ -743,6 +767,7 @@ export default function CPSDashboard({
   adaptiveIntelligence,
   getCanonicalOperationalState,
 }) {
+  const isPhysicalLai = ['cpslai1', 'cpslai2', 'cpslai3'].includes(String(cpsId || '').toLowerCase());
   const canonicalOperationalState = getOperationalStateFromContext(cps, getCanonicalOperationalState);
   const hasCognitiveAnalytics = hasObject(analytics);
   const cognitiveContextCurrent = hasCognitiveAnalytics &&
@@ -759,28 +784,30 @@ export default function CPSDashboard({
         canonicalOperationalState={canonicalOperationalState}
       />
       <CPSKpiGrid cps={cps} analytics={analytics} />
+      {isPhysicalLai ? <CpsLai1PhysicalAnalytics key={cpsId} cpsId={cpsId} cps={cps} analytics={analytics} /> : null}
+      {!isPhysicalLai ? <CognitiveArchitectureReadiness cpsId={cpsId} /> : null}
       <div className={styles.grid}>
         <CPSOperationalPanel cpsId={cpsId} cps={cps} analytics={analytics} />
         <CPSHealthPanel cps={cps} analytics={analytics} />
-        {hasCognitiveAnalytics ? (
+        {!isPhysicalLai && hasCognitiveAnalytics ? (
           <>
             <CPSLearningPanel cpsId={cpsId} analytics={analytics} adaptiveIntelligence={adaptiveIntelligence} />
             <CPSReasoningPanel analytics={analytics} />
             <CPSPredictionPanel analytics={analytics} />
             {String(cpsId || '').toLowerCase() !== 'cpslai1' ? <CPSRecommendationPanel analytics={analytics} /> : null}
           </>
-        ) : (
+        ) : !isPhysicalLai ? (
           <Section icon={<Brain size={18} />} title="Local Adaptive Intelligence">
             <div className={styles.empty}>Awaiting MQTT analytics telemetry for this CPS.</div>
           </Section>
-        )}
-        <DecisionSupportRecommendationsPanel
-          cpsId={cpsId}
-          analytics={analytics}
-          operationalState={canonicalOperationalState}
-          currentContextAvailable={cognitiveContextCurrent}
-        />
-        <CPSCognitiveTrace cpsId={cpsId} className={styles.sectionFull} />
+        ) : null}
+        {!isPhysicalLai ? <DecisionSupportRecommendationsPanel
+            cpsId={cpsId}
+            analytics={analytics}
+            operationalState={canonicalOperationalState}
+            currentContextAvailable={cognitiveContextCurrent}
+          /> : null}
+        {!isPhysicalLai ? <CPSCognitiveTrace cpsId={cpsId} className={styles.sectionFull} /> : null}
       </div>
     </div>
   );

@@ -1,0 +1,1385 @@
+[
+    {
+        "id": "176ef49d6829985a",
+        "type": "tab",
+        "label": "CPS-02-AdapterV2",
+        "disabled": false,
+        "info": "PHYSICAL TELEMETRY INTEGRATION\nSix persistent read-only subscriptions and an independent non-overlapping 2-second OPC UA read cycle feed an isolated CPS-LAI-02 cache. A separate 1-second clock publishes real cached snapshots to cpslai2/data. Collection and publication timestamps remain distinct; samples become stale after 6 seconds. No writes, commands, inferred modes, status, OEE, Health, lifecycle, PPU, Governance or HCM."
+    },
+    {
+        "id": "7f5027cf775d9b75",
+        "type": "comment",
+        "z": "176ef49d6829985a",
+        "name": "READ ONLY — real telemetry; mode semantics remain unvalidated",
+        "info": "Six NodeIds were observed with Good OPC UA quality and transitions in two physical experiments (311 and 106 events across 352 monitored tags). This evidence confirms addressability and change, not Manual/Automatic/Step-by-Step semantics.",
+        "x": 390,
+        "y": 60,
+        "wires": []
+    },
+    {
+        "id": "137a9cd51d9eebac",
+        "type": "inject",
+        "z": "176ef49d6829985a",
+        "name": "Start six confirmed subscriptions after enabling tab",
+        "props": [
+            {
+                "p": "payload"
+            },
+            {
+                "p": "topic",
+                "vt": "str"
+            }
+        ],
+        "repeat": "",
+        "crontab": "",
+        "once": true,
+        "onceDelay": 2,
+        "topic": "",
+        "payload": "",
+        "payloadType": "date",
+        "x": 280,
+        "y": 140,
+        "wires": [
+            [
+                "240f5a6250597fc4"
+            ]
+        ]
+    },
+    {
+        "id": "240f5a6250597fc4",
+        "type": "function",
+        "z": "176ef49d6829985a",
+        "name": "Build read-only candidate subscriptions",
+        "func": "const tags = [\n  { tag:'GCT_0', nodeId:'ns=3;s=\"GCT_0\"', dataType:'Boolean', requireServerDataType:true },\n  { tag:'sys_man', nodeId:'ns=3;s=\"sys_man\"', dataType:'Boolean' },\n  { tag:'sys_man2', nodeId:'ns=3;s=\"sys_man2\"', dataType:'Boolean' },\n  { tag:'sys_sup', nodeId:'ns=3;s=\"sys_sup\"', dataType:'Boolean' },\n  { tag:'sys_menu', nodeId:'ns=3;s=\"sys_menu\"', dataType:'Boolean' },\n  { tag:'man_step_0', nodeId:'ns=3;s=\"man_step_0\"', dataType:'Boolean' },\n  { tag:'man_step_1', nodeId:'ns=3;s=\"man_step_1\"', dataType:'Boolean' }\n];\nflow.set('cpslai2_telemetry_by_nodeid', Object.fromEntries(tags.map(t => [t.nodeId, t])));\nreturn [tags.map(tag => ({...msg, topic:tag.nodeId, datatype:tag.dataType, interval:1000, payload:1000, action:tag.requireServerDataType?'info':undefined, _tag:tag.tag, _nodeId:tag.nodeId, _dataType:tag.dataType}))];",
+        "outputs": 1,
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 650,
+        "y": 140,
+        "wires": [
+            [
+                "b1300b9a39b6fc20"
+            ]
+        ]
+    },
+    {
+        "id": "b1300b9a39b6fc20",
+        "type": "OpcUa-Client",
+        "z": "176ef49d6829985a",
+        "endpoint": "cpslai2_opcua_endpoint",
+        "action": "subscribe",
+        "deadbandtype": "a",
+        "deadbandvalue": 0,
+        "time": 1,
+        "timeUnit": "s",
+        "certificate": "n",
+        "localfile": "",
+        "localkeyfile": "",
+        "securitymode": "None",
+        "securitypolicy": "None",
+        "useTransport": false,
+        "maxChunkCount": 1,
+        "maxMessageSize": 8192,
+        "receiveBufferSize": 8192,
+        "sendBufferSize": 8192,
+        "setstatusandtime": true,
+        "keepsessionalive": true,
+        "name": "Subscribe CPS-LAI-02 candidates (READ ONLY)",
+        "applicationName": "",
+        "applicationUri": "",
+        "x": 1050,
+        "y": 100,
+        "wires": [
+            [
+                "66b15e2bb67e8fba"
+            ],
+            [
+                "9e791b8bc65e2023"
+            ],
+            [
+                "9e791b8bc65e2023"
+            ]
+        ]
+    },
+    {
+        "id": "a44eace9a8c905b8",
+        "type": "inject",
+        "z": "176ef49d6829985a",
+        "name": "Read six real tags every 2 seconds",
+        "props": [
+            {
+                "p": "payload"
+            }
+        ],
+        "repeat": "2",
+        "crontab": "",
+        "once": false,
+        "onceDelay": 0.2,
+        "topic": "",
+        "payload": "",
+        "payloadType": "date",
+        "x": 300,
+        "y": 220,
+        "wires": [
+            [
+                "7ea971f6e7c81e87"
+            ]
+        ]
+    },
+    {
+        "id": "7ea971f6e7c81e87",
+        "type": "function",
+        "z": "176ef49d6829985a",
+        "name": "Build guarded OPC UA read batch",
+        "func": "const BATCH_TIMEOUT_MS = 5000;\nconst configured = flow.get('cpslai2_telemetry_by_nodeid') || {};\nconst tags = Object.values(configured);\nif (tags.length !== 7) { node.warn('Periodic read skipped: seven-tag mapping is not ready'); return null; }\nconst now = Date.now();\nconst active = flow.get('cpslai2_read_batch');\nif (active && active.receivedNodeIds.length < active.expectedNodeIds.length && now < active.expiresAt) return null;\nif (active && active.receivedNodeIds.length < active.expectedNodeIds.length) {\n  const history = flow.get('cpslai2_read_diagnostics') || [];\n  history.push({ at: new Date(now).toISOString(), type: 'READ_BATCH_TIMEOUT', batchId: active.batchId, missingNodeIds: active.expectedNodeIds.filter(id => !active.receivedNodeIds.includes(id)) });\n  flow.set('cpslai2_read_diagnostics', history.slice(-100));\n}\nconst sequence = Number(flow.get('cpslai2_read_batch_sequence') || 0) + 1;\nflow.set('cpslai2_read_batch_sequence', sequence);\nconst batchId = `cpslai2-read-${now}-${sequence}`;\nconst expectedNodeIds = tags.map(tag => tag.nodeId);\nflow.set('cpslai2_read_batch', { batchId, startedAt: now, expiresAt: now + BATCH_TIMEOUT_MS, expectedNodeIds, receivedNodeIds: [] });\nreturn [tags.map(tag => ({ topic: tag.nodeId, payload: '', datatype: tag.dataType, action:tag.requireServerDataType?'info':undefined, _tag: tag.tag, _nodeId: tag.nodeId, _dataType: tag.dataType, _batchId: batchId, _readRequestedAt: new Date(now).toISOString() }))];",
+        "outputs": 1,
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 650,
+        "y": 220,
+        "wires": [
+            [
+                "3c1c9e7ebff3c38a"
+            ]
+        ]
+    },
+    {
+        "id": "3c1c9e7ebff3c38a",
+        "type": "OpcUa-Client",
+        "z": "176ef49d6829985a",
+        "endpoint": "cpslai2_opcua_endpoint",
+        "action": "read",
+        "deadbandtype": "a",
+        "deadbandvalue": 0,
+        "time": 1,
+        "timeUnit": "s",
+        "certificate": "n",
+        "localfile": "",
+        "localkeyfile": "",
+        "securitymode": "None",
+        "securitypolicy": "None",
+        "useTransport": false,
+        "maxChunkCount": 1,
+        "maxMessageSize": 8192,
+        "receiveBufferSize": 8192,
+        "sendBufferSize": 8192,
+        "setstatusandtime": true,
+        "keepsessionalive": true,
+        "name": "Read CPS-LAI-02 candidates (READ ONLY)",
+        "applicationName": "",
+        "applicationUri": "",
+        "x": 1010,
+        "y": 220,
+        "wires": [
+            [
+                "68827205a4691a37"
+            ],
+            [
+                "9e791b8bc65e2023"
+            ],
+            [
+                "9e791b8bc65e2023"
+            ]
+        ]
+    },
+    {
+        "id": "66b15e2bb67e8fba",
+        "type": "function",
+        "z": "176ef49d6829985a",
+        "name": "Validate and cache real OPC UA sample",
+        "func": "const configured = flow.get('cpslai2_telemetry_by_nodeid') || {};\nconst diagnostics = (type, detail) => {\n  const history = flow.get('cpslai2_read_diagnostics') || [];\n  history.push({ at: new Date().toISOString(), type, ...detail });\n  flow.set('cpslai2_read_diagnostics', history.slice(-100));\n  node.warn(type + ': ' + JSON.stringify(detail));\n};\nconst topicNodeId = String(msg.topic || '').split(';datatype=')[0].trim();\nconst requestedNodeId = String(msg._nodeId || '').trim();\nif (requestedNodeId && requestedNodeId !== topicNodeId) { diagnostics('READ_NODEID_MISMATCH', { batchId: msg._batchId || null, requestedNodeId, topicNodeId }); return null; }\nconst meta = configured[topicNodeId];\nif (!meta || (msg._tag && msg._tag !== meta.tag)) { diagnostics('UNEXPECTED_OPCUA_SAMPLE', { batchId: msg._batchId || null, topicNodeId, tag: msg._tag || null }); return null; }\nif (msg._batchId) {\n  const active = flow.get('cpslai2_read_batch');\n  if (!active || active.batchId !== msg._batchId || Date.now() > active.expiresAt) { diagnostics('LATE_OR_UNKNOWN_READ_RESPONSE', { batchId: msg._batchId, topicNodeId }); return null; }\n  if (!active.expectedNodeIds.includes(topicNodeId)) { diagnostics('UNEXPECTED_BATCH_NODEID', { batchId: msg._batchId, topicNodeId }); return null; }\n  if (active.receivedNodeIds.includes(topicNodeId)) { diagnostics('DUPLICATE_READ_RESPONSE', { batchId: msg._batchId, topicNodeId }); return null; }\n  active.receivedNodeIds.push(topicNodeId);\n  if (active.receivedNodeIds.length === active.expectedNodeIds.length) {\n    flow.set('cpslai2_last_read_batch', { ...active, completedAt: Date.now() });\n    flow.set('cpslai2_read_batch', null);\n  } else flow.set('cpslai2_read_batch', active);\n}\nconst attr=msg.dataType??msg.dataTypeNodeId??msg.attributes?.dataType??msg.payload?.dataTypeNodeId??msg.payload?.attributes?.dataType??msg.datatype??msg.payload?.dataType??msg.payload?.datatype??null; const dataTypeText=typeof attr==='string'?attr:(attr&&Number(attr.namespace??attr.namespaceIndex)===0?'ns=0;i='+String(attr.value??attr.identifier):String(attr||'')); const token=dataTypeText.replace(/\\s/g,'').toLowerCase(); const reportedDataType=['ns=0;i=1','boolean','datatype.boolean'].includes(token)?'Boolean':'';\nif (!reportedDataType || reportedDataType.toLowerCase() !== meta.dataType.toLowerCase()) { diagnostics('INVALID_DATATYPE', { batchId: msg._batchId || null, topicNodeId, reportedDataType, expectedDataType: meta.dataType }); return null; }\nconst own = (object, key) => Object.prototype.hasOwnProperty.call(object || {}, key);\nlet raw = own(msg, 'value') ? msg.value\n  : own(msg.payload, 'value') ? msg.payload.value\n    : own(msg.payload?.attributes, 'value') ? msg.payload.attributes.value\n      : msg.payload;\nwhile (raw !== null && typeof raw === 'object' && Object.prototype.hasOwnProperty.call(raw, 'value')) raw = raw.value;\nconst statusCode = String(msg.statusCode?.name || msg.statusCode || msg.payload?.statusCode?.name || msg.payload?.statusCode || 'Unknown');\nif (!/^Good/i.test(statusCode) || raw === undefined || raw === null || typeof raw !== 'boolean') { diagnostics('INVALID_OPCUA_READING', { batchId: msg._batchId || null, topicNodeId, statusCode, valueType: typeof raw }); return null; }\nconst toIso = value => { if (!value) return null; const parsed = new Date(value); return Number.isNaN(parsed.getTime()) ? null : parsed.toISOString(); };\nconst sourceTimestamp = toIso(msg.sourceTimestamp || msg.payload?.sourceTimestamp);\nconst serverTimestamp = toIso(msg.serverTimestamp || msg.payload?.serverTimestamp);\nconst collectedAt = new Date().toISOString();\nconst samples = flow.get('cpslai2_samples') || {};\nconst prior = samples[meta.tag];\nconst incomingOrder = Date.parse(serverTimestamp || sourceTimestamp || collectedAt);\nconst priorOrder = Date.parse(prior?.serverTimestamp || prior?.sourceTimestamp || prior?.collectedAt || '');\nif (prior && Number.isFinite(priorOrder) && Number.isFinite(incomingOrder) && incomingOrder < priorOrder) { diagnostics('OLDER_SAMPLE_REJECTED', { batchId: msg._batchId || null, topicNodeId, incomingOrder, priorOrder }); return null; }\nsamples[meta.tag] = { field: meta.tag, value: raw, nodeId: meta.nodeId, dataType: meta.dataType, sourceTimestamp, serverTimestamp, statusCode, quality: statusCode, valid: true, collectedAt, readBatchId: msg._batchId || null, readRequestedAt: msg._readRequestedAt || null, semanticName:null, dataTypeNodeId:meta.requireServerDataType?dataTypeText:null, dataTypeEvidence:meta.requireServerDataType?'OPC_UA_ATTRIBUTE_DATATYPE':null, semanticMappingStatus:meta.tag==='GCT_0'?'PHYSICALLY_VALIDATED_INIT_MARKER':['sys_man','sys_sup','sys_man2'].includes(meta.tag)?'PHYSICALLY_VALIDATED_MODE_MARKER':'PRELIMINARY_UNVALIDATED' };\nflow.set('cpslai2_samples', samples);\nreturn null;",
+        "outputs": 1,
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 350,
+        "y": 280,
+        "wires": [
+            []
+        ]
+    },
+    {
+        "id": "fa78acada349e785",
+        "type": "inject",
+        "z": "176ef49d6829985a",
+        "name": "Publish cached snapshot every 1 second",
+        "props": [
+            {
+                "p": "payload"
+            }
+        ],
+        "repeat": "1",
+        "crontab": "",
+        "once": false,
+        "onceDelay": 0.1,
+        "topic": "",
+        "payload": "",
+        "payloadType": "date",
+        "x": 300,
+        "y": 300,
+        "wires": [
+            [
+                "19eccae2a3dc0a9c"
+            ]
+        ]
+    },
+    {
+        "id": "19eccae2a3dc0a9c",
+        "type": "function",
+        "z": "176ef49d6829985a",
+        "name": "Build CPS/MQTT snapshot",
+        "func": "const EXPECTED_TAGS = ['GCT_0', 'sys_man', 'sys_man2', 'sys_sup', 'sys_menu', 'man_step_0', 'man_step_1'];\nconst STALE_AFTER_MS = 6000;\nconst samples = flow.get('cpslai2_samples') || {};\nconst availableTags = EXPECTED_TAGS.filter(tag => samples[tag]);\nif (availableTags.length === 0) return null;\nconst publishedAt = new Date().toISOString();\nconst publishedAtMs = Date.parse(publishedAt);\nconst data = {};\nfor (const tag of availableTags) {\n  const cached = samples[tag];\n  const collectedAtMs = Date.parse(cached.collectedAt);\n  const ageMs = Number.isFinite(collectedAtMs) ? Math.max(0, publishedAtMs - collectedAtMs) : null;\n  const stale = ageMs === null || ageMs > STALE_AFTER_MS;\n  data[tag] = { ...cached, validAtCollection: cached.valid, valid: cached.valid === true && !stale, ageMs, stale };\n}\nmsg.topic = 'cpslai2/data';\nmsg.qos = 1;\nmsg.retain = false;\nmsg.payload = { schemaVersion: '1.2', cpsId: 'cpslai2', formalCpsId: 'CPS-LAI-02', cpsName: 'JoiningStationLAI', displayName: 'CPS-LAI-02 – Joining Station', source: 'OPC_UA', endpoint: 'opc.tcp://192.168.1.20:4840', timestamp: publishedAt, publishedAt, snapshotComplete: availableTags.length === EXPECTED_TAGS.length, availableTagCount: availableTags.length, expectedTagCount: EXPECTED_TAGS.length, staleAfterMs: STALE_AFTER_MS, data };\nreturn msg;",
+        "outputs": 1,
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 660,
+        "y": 340,
+        "wires": [
+            [
+                "bba19bce59f49b55"
+            ]
+        ]
+    },
+    {
+        "id": "bba19bce59f49b55",
+        "type": "function",
+        "z": "176ef49d6829985a",
+        "name": "Derive validated physical operationMode",
+        "func": "const I={sourceTag:'GCT_0',tag:'GCT_0',nodeId:'ns=3;s=\"GCT_0\"'},M=[{role:'MANUAL',tag:'sys_man',nodeId:'ns=3;s=\"sys_man\"'},{role:'AUTOMATIC',tag:'sys_sup',nodeId:'ns=3;s=\"sys_sup\"'},{role:'STEP_BY_STEP',tag:'sys_man2',nodeId:'ns=3;s=\"sys_man2\"'}],d=msg.payload?.data||{},at=msg.payload?.publishedAt||new Date().toISOString(),i=d.GCT_0,s=M.map(x=>d[x.tag]);const good=(x,n)=>x&&x.nodeId===n&&String(x.dataType||x.datatype||'').toLowerCase()==='boolean'&&x.stale!==true&&x.valid===true&&/^Good(?:\\b|\\s|\\()/i.test(String(x.statusCode||x.quality||''))&&typeof x.value==='boolean'&&Number.isFinite(Date.parse(x.collectedAt));const out=(mode,reason)=>({operationMode:mode,source:'PHYSICAL_OPCUA_MARKERS',semanticValidationStatus:'PHYSICALLY_VALIDATED',reason,derivedAt:at,tagsUsed:[I,...M],initEvidence:{sourceTag:'GCT_0',nodeId:i?.nodeId??null,value:i?.value??null,statusCode:i?.statusCode??i?.quality??null,collectedAt:i?.collectedAt??null,evidenceStatus:good(i,I.nodeId)?'PHYSICALLY_VALIDATED':'INVALID_OR_STALE',reason}});let r;if(!good(i,I.nodeId))r=out('UNKNOWN',!i?'MISSING_INIT_MARKER':i?.stale?'STALE_INIT_MARKER':'INVALID_INIT_MARKER');else if(s.some((x,n)=>!good(x,M[n].nodeId)))r=out('UNKNOWN','INVALID_OR_MISSING_MODE_MARKER');else{const n=s.filter(x=>x.value).length;if(i.value)r=n===0?out('INIT','VALIDATED_GCT_0_ACTIVE'):out('UNKNOWN','INIT_MARKER_CONFLICT');else if(n===0)r=out('UNKNOWN','NO_ACTIVE_MODE_MARKER');else if(n>1)r=out('UNKNOWN','NON_EXCLUSIVE_MODE_MARKERS');else if(s[0].value)r=out('MANUAL','EXCLUSIVE_MANUAL_MARKER');else if(s[1].value)r=out('AUTOMATIC','EXCLUSIVE_AUTOMATIC_MARKER');else r=out('STEP_BY_STEP','EXCLUSIVE_STEP_BY_STEP_MARKER');}msg.payload={...msg.payload,derived:r};return msg;",
+        "outputs": 1,
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 1020,
+        "y": 340,
+        "wires": [
+            [
+                "8cd2531d9a6bbf67"
+            ]
+        ]
+    },
+    {
+        "id": "8cd2531d9a6bbf67",
+        "type": "mqtt out",
+        "z": "176ef49d6829985a",
+        "name": "Publish periodic cpslai2/data snapshots only",
+        "topic": "",
+        "qos": "1",
+        "retain": "false",
+        "respTopic": "",
+        "contentType": "application/json",
+        "userProps": "",
+        "correl": "",
+        "expiry": "",
+        "broker": "cpslai2_mqtt_broker",
+        "x": 1370,
+        "y": 300,
+        "wires": []
+    },
+    {
+        "id": "46f55d7b82d23ecf",
+        "type": "status",
+        "z": "176ef49d6829985a",
+        "name": "Local OPC UA diagnostics only",
+        "scope": [
+            "b1300b9a39b6fc20",
+            "3c1c9e7ebff3c38a"
+        ],
+        "x": 300,
+        "y": 400,
+        "wires": [
+            [
+                "9e791b8bc65e2023"
+            ]
+        ]
+    },
+    {
+        "id": "8e38a872ab26a8ec",
+        "type": "catch",
+        "z": "176ef49d6829985a",
+        "name": "CPS-LAI-02 adapter errors",
+        "scope": [
+            "b1300b9a39b6fc20",
+            "3c1c9e7ebff3c38a",
+            "7ea971f6e7c81e87",
+            "66b15e2bb67e8fba",
+            "19eccae2a3dc0a9c"
+        ],
+        "uncaught": false,
+        "x": 300,
+        "y": 460,
+        "wires": [
+            [
+                "9e791b8bc65e2023"
+            ]
+        ]
+    },
+    {
+        "id": "9e791b8bc65e2023",
+        "type": "debug",
+        "z": "176ef49d6829985a",
+        "name": "Local diagnostics — never MQTT",
+        "active": true,
+        "tosidebar": true,
+        "console": false,
+        "tostatus": false,
+        "complete": "true",
+        "targetType": "full",
+        "statusVal": "",
+        "statusType": "auto",
+        "x": 700,
+        "y": 410,
+        "wires": []
+    },
+    {
+        "id": "3c0ececbc68a67ed",
+        "type": "inject",
+        "z": "176ef49d6829985a",
+        "name": "START INIT diagnostic (manual)",
+        "props": [
+            {
+                "p": "payload"
+            }
+        ],
+        "repeat": "",
+        "crontab": "",
+        "once": false,
+        "onceDelay": 0.1,
+        "topic": "",
+        "payload": "START",
+        "payloadType": "str",
+        "x": 190,
+        "y": 520,
+        "wires": [
+            [
+                "0b4d16c2dadf15c6"
+            ]
+        ]
+    },
+    {
+        "id": "d498d80f227d60de",
+        "type": "inject",
+        "z": "176ef49d6829985a",
+        "name": "STOP INIT diagnostic (manual)",
+        "props": [
+            {
+                "p": "payload"
+            }
+        ],
+        "repeat": "",
+        "crontab": "",
+        "once": false,
+        "onceDelay": 0.1,
+        "topic": "",
+        "payload": "STOP",
+        "payloadType": "str",
+        "x": 190,
+        "y": 560,
+        "wires": [
+            [
+                "0b4d16c2dadf15c6"
+            ]
+        ]
+    },
+    {
+        "id": "0b4d16c2dadf15c6",
+        "type": "function",
+        "z": "176ef49d6829985a",
+        "name": "Manual diagnostic gate",
+        "func": "const command=String(msg.payload||'').toUpperCase();\nif(command==='START'){flow.set('cpslai2_init_diag_enabled',true);flow.set('cpslai2_init_diag_batch',null);node.status({fill:'green',shape:'dot',text:'INIT diagnostic running'});return null;}\nif(command==='STOP'){flow.set('cpslai2_init_diag_enabled',false);flow.set('cpslai2_init_diag_batch',null);node.status({fill:'grey',shape:'ring',text:'INIT diagnostic stopped'});return null;}\nreturn null;",
+        "outputs": 1,
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 470,
+        "y": 540,
+        "wires": [
+            []
+        ]
+    },
+    {
+        "id": "08de4d974b46094b",
+        "type": "inject",
+        "z": "176ef49d6829985a",
+        "name": "Set experimental step (edit payload)",
+        "props": [
+            {
+                "p": "payload"
+            }
+        ],
+        "repeat": "",
+        "crontab": "",
+        "once": false,
+        "onceDelay": 0.1,
+        "topic": "",
+        "payload": "PLC_STARTING",
+        "payloadType": "str",
+        "x": 210,
+        "y": 600,
+        "wires": [
+            [
+                "9f09f9b5f52b554e"
+            ]
+        ]
+    },
+    {
+        "id": "9f09f9b5f52b554e",
+        "type": "function",
+        "z": "176ef49d6829985a",
+        "name": "Store diagnostic testStep only",
+        "func": "const step=String(msg.payload||'').trim().toUpperCase();\nif(!/^[A-Z][A-Z0-9_]{1,63}$/.test(step)){node.warn('Invalid diagnostic test step');return null;}\nflow.set('cpslai2_init_diag_step',step);node.status({fill:'blue',shape:'dot',text:step});return null;",
+        "outputs": 1,
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 500,
+        "y": 600,
+        "wires": [
+            []
+        ]
+    },
+    {
+        "id": "835af7cbd776d355",
+        "type": "inject",
+        "z": "176ef49d6829985a",
+        "name": "Diagnostic READ every 2 s (gated)",
+        "props": [
+            {
+                "p": "payload"
+            }
+        ],
+        "repeat": "2",
+        "crontab": "",
+        "once": false,
+        "onceDelay": 0.1,
+        "topic": "",
+        "payload": "",
+        "payloadType": "str",
+        "x": 190,
+        "y": 650,
+        "wires": [
+            [
+                "52740bf227afc80d"
+            ]
+        ]
+    },
+    {
+        "id": "52740bf227afc80d",
+        "type": "function",
+        "z": "176ef49d6829985a",
+        "name": "Build four-tag diagnostic batch",
+        "func": "const TIMEOUT_MS=5000;\nconst TAGS=[{tag:'OperatingMode',nodeId:'ns=3;s=OperatingMode',expectedType:'Int32'},{tag:'sys_man',nodeId:'ns=3;s=\"sys_man\"',expectedType:'Boolean'},{tag:'sys_sup',nodeId:'ns=3;s=\"sys_sup\"',expectedType:'Boolean'},{tag:'sys_man2',nodeId:'ns=3;s=\"sys_man2\"',expectedType:'Boolean'}];\nif(flow.get('cpslai2_init_diag_enabled')!==true)return [null,null];\nconst now=Date.now();let expired=null;const active=flow.get('cpslai2_init_diag_batch');\nif(active&&now<active.expiresAt)return [null,null];\nif(active){const missingTags=active.tags.filter(t=>!active.samples[t.tag]).map(t=>t.tag);expired={payload:{schemaVersion:'1.0',recordType:'INIT_PHYSICAL_DIAGNOSTIC',cpsId:'cpslai2',batchId:active.batchId,testStep:active.testStep,readRequestedAt:active.readRequestedAt,completedAt:new Date(now).toISOString(),complete:false,missingTags,failureReason:'BATCH_TIMEOUT',samples:active.samples}};}\nconst seq=Number(flow.get('cpslai2_init_diag_sequence')||0)+1;flow.set('cpslai2_init_diag_sequence',seq);const batchId='cpslai2-init-'+now+'-'+seq;const readRequestedAt=new Date(now).toISOString();const testStep=flow.get('cpslai2_init_diag_step')||'UNSPECIFIED';flow.set('cpslai2_init_diag_batch',{batchId,expiresAt:now+TIMEOUT_MS,readRequestedAt,testStep,tags:TAGS,samples:{}});\nconst reads=TAGS.map(t=>({topic:t.nodeId,payload:'',action:'info',_initDiagnostic:true,_initCpsId:'cpslai2',_initBatchId:batchId,_initTag:t.tag,_initNodeId:t.nodeId,_initExpectedType:t.expectedType}));return [reads,expired];",
+        "outputs": 2,
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 480,
+        "y": 650,
+        "wires": [
+            [
+                "3c1c9e7ebff3c38a"
+            ],
+            [
+                "8a31afde0dd35a1f"
+            ]
+        ]
+    },
+    {
+        "id": "68827205a4691a37",
+        "type": "function",
+        "z": "176ef49d6829985a",
+        "name": "Route operational, INIT diagnostic and GCT_0 probe reads",
+        "func": "if(msg?._gct0Probe===true)return [null,null,msg];if(msg?._initDiagnostic===true)return [null,msg,null];return [msg,null,null];",
+        "outputs": 3,
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 1520,
+        "y": 140,
+        "wires": [
+            [
+                "66b15e2bb67e8fba"
+            ],
+            [
+                "5c0b30b48c90f089"
+            ],
+            [
+                "c98b72a15cd5fe87"
+            ]
+        ]
+    },
+    {
+        "id": "5c0b30b48c90f089",
+        "type": "function",
+        "z": "176ef49d6829985a",
+        "name": "Validate and assemble diagnostic batch",
+        "func": "const batch=flow.get('cpslai2_init_diag_batch');const now=new Date().toISOString();\nif(!batch||batch.batchId!==msg._initBatchId)return null;const tag=msg._initTag;const meta=batch.tags.find(t=>t.tag===tag);if(!meta||meta.nodeId!==msg._initNodeId||batch.samples[tag])return null;\nconst own=(o,k)=>Object.prototype.hasOwnProperty.call(o||{},k);const raw=own(msg,'value')?msg.value:own(msg.payload,'value')?msg.payload.value:own(msg.payload?.attributes,'value')?msg.payload.attributes.value:undefined;const attr=msg.dataType??msg.dataTypeNodeId??msg.attributes?.dataType??msg.payload?.dataTypeNodeId??msg.payload?.attributes?.dataType??null;const typeText=typeof attr==='string'?attr:(attr&&Number(attr.namespace??attr.namespaceIndex)===0?'ns=0;i='+String(attr.value??attr.identifier):String(attr||''));const normalized=String(typeText).replace(/\\s/g,'').toLowerCase();const actualType=(normalized==='ns=0;i=6'||normalized==='int32'||normalized==='datatype.int32')?'Int32':(normalized==='ns=0;i=1'||normalized==='boolean'||normalized==='datatype.boolean')?'Boolean':null;const statusCode=String(msg.statusCode?.name||msg.statusCode||msg.payload?.statusCode?.name||msg.payload?.statusCode||msg.quality||'Unknown');const good=/^Good(?:\\b|\\s|\\()/i.test(statusCode);const valueTypeOk=meta.expectedType==='Int32'?Number.isInteger(raw):typeof raw==='boolean';const typeOk=actualType===meta.expectedType;const failureReason=!actualType?'MISSING_OR_UNSUPPORTED_DATATYPE':!typeOk?'DATATYPE_MISMATCH':!good?'BAD_STATUS_CODE':!valueTypeOk?'VALUE_TYPE_MISMATCH':null;const iso=v=>{if(!v)return null;const d=new Date(v);return Number.isNaN(d.getTime())?null:d.toISOString();};batch.samples[tag]={nodeId:meta.nodeId,value:raw??null,datatype:actualType,datatypeRaw:typeText||null,statusCode,collectedAt:now,sourceTimestamp:iso(msg.sourceTimestamp||msg.payload?.sourceTimestamp),serverTimestamp:iso(msg.serverTimestamp||msg.payload?.serverTimestamp),valid:failureReason===null,failureReason};flow.set('cpslai2_init_diag_batch',batch);if(Object.keys(batch.samples).length<batch.tags.length)return null;flow.set('cpslai2_init_diag_batch',null);const missingTags=batch.tags.filter(t=>!batch.samples[t.tag]).map(t=>t.tag);const failures=Object.entries(batch.samples).filter(([,s])=>!s.valid).map(([name,s])=>({tag:name,reason:s.failureReason}));msg.payload={schemaVersion:'1.0',recordType:'INIT_PHYSICAL_DIAGNOSTIC',cpsId:'cpslai2',batchId:batch.batchId,testStep:batch.testStep,readRequestedAt:batch.readRequestedAt,completedAt:now,complete:missingTags.length===0,missingTags,failureReason:failures.length?'INVALID_SAMPLE':null,failures,samples:batch.samples};return msg;",
+        "outputs": 1,
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 1470,
+        "y": 610,
+        "wires": [
+            [
+                "8a31afde0dd35a1f"
+            ]
+        ]
+    },
+    {
+        "id": "8a31afde0dd35a1f",
+        "type": "function",
+        "z": "176ef49d6829985a",
+        "name": "Encode INIT diagnostic JSONL",
+        "func": "msg.payload=JSON.stringify(msg.payload)+'\\n';return msg;",
+        "outputs": 1,
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 1720,
+        "y": 650,
+        "wires": [
+            [
+                "48796e02c955ae99"
+            ]
+        ]
+    },
+    {
+        "id": "48796e02c955ae99",
+        "type": "file",
+        "z": "176ef49d6829985a",
+        "name": "Append CPS-LAI-02 INIT diagnostic",
+        "filename": "cpslai2-init-diagnostic.jsonl",
+        "filenameType": "str",
+        "appendNewline": false,
+        "createDir": true,
+        "overwriteFile": "false",
+        "encoding": "none",
+        "x": 1980,
+        "y": 650,
+        "wires": [
+            []
+        ]
+    },
+    {
+        "id": "a39d8fed7cbeec33",
+        "type": "inject",
+        "z": "176ef49d6829985a",
+        "name": "READ GCT_0 once (manual supervised)",
+        "props": [
+            {
+                "p": "payload"
+            }
+        ],
+        "repeat": "",
+        "crontab": "",
+        "once": false,
+        "onceDelay": 0.1,
+        "topic": "",
+        "payload": "",
+        "payloadType": "str",
+        "x": 210,
+        "y": 720,
+        "wires": [
+            [
+                "06d662197b8475c8"
+            ]
+        ]
+    },
+    {
+        "id": "06d662197b8475c8",
+        "type": "function",
+        "z": "176ef49d6829985a",
+        "name": "Build isolated GCT_0 INFO read",
+        "func": "const nodeId='ns=3;s=\"GCT_0\"';const requestedAt=new Date().toISOString();return {topic:nodeId,payload:'',action:'info',_gct0Probe:true,_gct0NodeId:nodeId,_gct0RequestedAt:requestedAt};",
+        "outputs": 1,
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 490,
+        "y": 720,
+        "wires": [
+            [
+                "3c1c9e7ebff3c38a"
+            ]
+        ]
+    },
+    {
+        "id": "c98b72a15cd5fe87",
+        "type": "function",
+        "z": "176ef49d6829985a",
+        "name": "Normalize GCT_0 evidence only",
+        "func": "const expected='ns=3;s=\"GCT_0\"';const returned=String(msg.topic||msg.nodeId||msg._gct0NodeId||'').split(';datatype=')[0].trim();const own=(o,k)=>Object.prototype.hasOwnProperty.call(o||{},k);const value=own(msg,'value')?msg.value:own(msg.payload,'value')?msg.payload.value:own(msg.payload?.attributes,'value')?msg.payload.attributes.value:null;const attr=msg.dataType??msg.dataTypeNodeId??msg.attributes?.dataType??msg.payload?.dataTypeNodeId??msg.payload?.attributes?.dataType??null;const datatype=typeof attr==='string'?attr:(attr&&typeof attr.toString==='function'?attr.toString():null);const statusCode=String(msg.statusCode?.name||msg.statusCode||msg.payload?.statusCode?.name||msg.payload?.statusCode||msg.quality||'Unknown');msg.payload={schemaVersion:'1.0',recordType:'CPS_LAI_02_GCT_0_PROBE',cpsId:'cpslai2',requestedNodeId:expected,returnedNodeId:returned||null,nodeIdMatches:returned===expected,value,datatype:datatype||null,statusCode,goodQuality:/^Good(?:\\b|\\s|\\()/i.test(statusCode),requestedAt:msg._gct0RequestedAt||null,collectedAt:new Date().toISOString(),sourceTimestamp:msg.sourceTimestamp||msg.payload?.sourceTimestamp||null,serverTimestamp:msg.serverTimestamp||msg.payload?.serverTimestamp||null,interpretation:'UNVALIDATED_CANDIDATE_ONLY'};return msg;",
+        "outputs": 1,
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 1480,
+        "y": 720,
+        "wires": [
+            [
+                "8dba0403df79187b"
+            ]
+        ]
+    },
+    {
+        "id": "8dba0403df79187b",
+        "type": "debug",
+        "z": "176ef49d6829985a",
+        "name": "GCT_0 evidence — Debug only",
+        "active": true,
+        "tosidebar": true,
+        "console": false,
+        "tostatus": false,
+        "complete": "payload",
+        "targetType": "msg",
+        "statusVal": "",
+        "statusType": "auto",
+        "x": 1760,
+        "y": 720,
+        "wires": []
+    },
+    {
+        "id": "lai02_intervention_gate_20261011",
+        "type": "function",
+        "z": "176ef49d6829985a",
+        "name": "Intervention CPS-LAI-02 — 3 min rec",
+        "func": "\n/*\n * CPS-LAI-02 — Joining Station\n * MANUAL → INTERVENTION\n * MQTT + e-mail recorrente a cada 3 minutos\n * Somente leitura dos dados recebidos via MQTT.\n */\n\nlet status;\n\ntry {\n    status = typeof msg.payload === \"string\"\n        ? JSON.parse(msg.payload)\n        : msg.payload;\n} catch (err) {\n    node.warn(\"JSON MQTT inválido: \" + err.message);\n    return null;\n}\n\nif (!status || status.cpsId !== \"cpslai2\") {\n    return null;\n}\n\nconst now = Date.now();\nconst EMAIL_INTERVAL_MS = 3 * 60 * 1000;\n\nconst isManualMode =\n    status.snapshotComplete === true &&\n    status.derived?.operationMode === \"MANUAL\" &&\n    status.data?.sys_man?.value === true &&\n    status.data?.sys_man?.valid === true &&\n    status.data?.sys_man?.stale === false;\n\nconst previousActive =\n    flow.get(\"cpslai2_alert_intervention_active\") === true;\n\nconst lastEmailSentAt =\n    flow.get(\"cpslai2_last_email_sent_at\") || 0;\n\n// =====================================================\n// 1. CPS em modo MANUAL\n// =====================================================\n\nif (isManualMode) {\n\n    if (!previousActive) {\n        flow.set(\"cpslai2_alert_intervention_active\", true);\n    }\n\n    const shouldSendEmail =\n        !previousActive ||\n        (now - lastEmailSentAt) >= EMAIL_INTERVAL_MS;\n\n    const event = {\n        schemaVersion: \"1.0\",\n        cpsId: \"cpslai2\",\n        cpsName: \"CPS-LAI-02 — Joining Station\",\n        eventType: \"HUMAN_INTERVENTION_REQUIRED\",\n        operationMode: \"MANUAL\",\n        operationalState: \"INTERVENTION\",\n        sourceTag: \"sys_man\",\n        timestamp: new Date().toISOString(),\n        message: \"Preciso urgentemente manutenção técnica\"\n    };\n\n    if (shouldSendEmail) {\n\n        flow.set(\"cpslai2_last_email_sent_at\", now);\n\n        node.status({\n            fill: \"red\",\n            shape: \"dot\",\n            text: \"INTERVENTION — alerta encaminhado\"\n        });\n\n        return [\n            { payload: JSON.stringify(event) },\n            {\n                to: \"marcos.rodrigomomo@gmail.com\",\n                topic: \"Intervenção humana no CPS — \" + event.cpsName,\n                payload: event.message\n            }\n        ];\n    }\n\n    const remaining = Math.ceil(\n        (EMAIL_INTERVAL_MS - (now - lastEmailSentAt)) / 1000\n    );\n\n    node.status({\n        fill: \"yellow\",\n        shape: \"ring\",\n        text: \"MANUAL — próximo alerta em \" + remaining + \"s\"\n    });\n\n    return null;\n}\n\n// =====================================================\n// 2. CPS saiu do modo MANUAL\n// =====================================================\n\n// Rearmar somente com snapshot completo e modo\n// diferente de MANUAL, validado pelos marcadores.\n\nconst otherModeConfirmed =\n    status.snapshotComplete === true &&\n    status.derived?.semanticValidationStatus ===\n        \"PHYSICALLY_VALIDATED\" &&\n    [\"AUTOMATIC\", \"INIT\", \"STEP_BY_STEP\"].includes(\n        status.derived?.operationMode\n    );\n\nif (otherModeConfirmed) {\n\n    flow.set(\"cpslai2_alert_intervention_active\", false);\n    flow.set(\"cpslai2_last_email_sent_at\", 0);\n\n    if (previousActive) {\n        node.status({\n            fill: \"green\",\n            shape: \"ring\",\n            text: \"Alerta rearmado\"\n        });\n    }\n}\n\nreturn null;\n",
+        "outputs": 2,
+        "timeout": 0,
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 550,
+        "y": 940,
+        "wires": [
+            [
+                "lai02_intervention_mqttout_20261011"
+            ],
+            [
+                "lai02_intervention_email_20261011"
+            ]
+        ]
+    },
+    {
+        "id": "lai02_intervention_mqttin_20261011",
+        "type": "mqtt in",
+        "z": "176ef49d6829985a",
+        "name": "ALERTA — ouvir cpslai2/data",
+        "topic": "cpslai2/data",
+        "qos": "0",
+        "datatype": "auto",
+        "broker": "acsm_mqtt_broker",
+        "nl": false,
+        "rap": true,
+        "rh": 0,
+        "inputs": 0,
+        "x": 180,
+        "y": 900,
+        "wires": [
+            [
+                "lai02_intervention_gate_20261011",
+                "6102f9bf84f3ce3f"
+            ]
+        ]
+    },
+    {
+        "id": "lai02_intervention_email_20261011",
+        "type": "e-mail",
+        "z": "176ef49d6829985a",
+        "server": "smtp.gmail.com",
+        "port": "465",
+        "authtype": "BASIC",
+        "saslformat": false,
+        "token": "oauth2Response.access_token",
+        "secure": true,
+        "tls": true,
+        "name": "marcos.rodrigomomo@gmail.com",
+        "dname": "E-mail intervenção CPS-02",
+        "x": 950,
+        "y": 980,
+        "wires": []
+    },
+    {
+        "id": "lai02_intervention_mqttout_20261011",
+        "type": "mqtt out",
+        "z": "176ef49d6829985a",
+        "name": "MQTT cpslai2/intervention",
+        "topic": "cpslai2/intervention",
+        "qos": "1",
+        "retain": "false",
+        "respTopic": "",
+        "contentType": "application/json",
+        "userProps": "",
+        "correl": "",
+        "expiry": "",
+        "broker": "acsm_mqtt_broker",
+        "x": 940,
+        "y": 900,
+        "wires": []
+    },
+    {
+        "id": "f7f4eb747e803e41",
+        "type": "inject",
+        "z": "176ef49d6829985a",
+        "name": "",
+        "props": [
+            {
+                "p": "payload"
+            },
+            {
+                "p": "topic",
+                "vt": "str"
+            }
+        ],
+        "repeat": "",
+        "crontab": "",
+        "once": false,
+        "onceDelay": 0.1,
+        "topic": "Teste SMTP CPS-LAI-02",
+        "payload": "Teste de envio de e-mail pelo Node-RED  Copiar",
+        "payloadType": "str",
+        "x": 450,
+        "y": 1020,
+        "wires": [
+            [
+                "lai02_intervention_email_20261011"
+            ]
+        ]
+    },
+    {
+        "id": "e0146aef22638fba",
+        "type": "file",
+        "z": "176ef49d6829985a",
+        "name": "",
+        "filename": "C:\\Users\\marco\\Downloads\\alerta.jsonl",
+        "filenameType": "str",
+        "appendNewline": true,
+        "createDir": false,
+        "overwriteFile": "false",
+        "encoding": "none",
+        "x": 630,
+        "y": 1080,
+        "wires": [
+            []
+        ]
+    },
+    {
+        "id": "6102f9bf84f3ce3f",
+        "type": "function",
+        "z": "176ef49d6829985a",
+        "name": "function 4",
+        "func": "\nconst registro = {\n    timestamp: new Date().toISOString(),\n    topic: msg.topic,\n    payload: msg.payload\n};\n\ntry {\n    if (typeof registro.payload === \"string\") {\n        registro.payload = JSON.parse(registro.payload);\n    }\n} catch (e) {\n    // Preserva o texto original caso não seja JSON.\n}\n\nmsg.payload = JSON.stringify(registro);\n\nreturn msg;\n",
+        "outputs": 1,
+        "timeout": 0,
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 220,
+        "y": 1040,
+        "wires": [
+            [
+                "e0146aef22638fba"
+            ]
+        ]
+    },
+    {
+        "id": "331980ba25121f52",
+        "type": "inject",
+        "z": "176ef49d6829985a",
+        "name": "",
+        "props": [
+            {
+                "p": "payload"
+            }
+        ],
+        "repeat": "",
+        "crontab": "",
+        "once": false,
+        "onceDelay": 0.1,
+        "topic": "",
+        "payload": "TESTE DE GRAVAÇÃO",
+        "payloadType": "str",
+        "x": 300,
+        "y": 1120,
+        "wires": [
+            [
+                "e0146aef22638fba"
+            ]
+        ]
+    },
+    {
+        "id": "58d5315fa0c582ef",
+        "type": "mqtt in",
+        "z": "176ef49d6829985a",
+        "name": "Cache MQTT cpslai2/data",
+        "topic": "cpslai2/data",
+        "qos": "0",
+        "datatype": "auto",
+        "broker": "cpslai2_mqtt_broker",
+        "nl": false,
+        "rap": true,
+        "rh": 0,
+        "inputs": 0,
+        "x": 270,
+        "y": 1220,
+        "wires": [
+            [
+                "c29f5478f41789c8"
+            ]
+        ]
+    },
+    {
+        "id": "c29f5478f41789c8",
+        "type": "function",
+        "z": "176ef49d6829985a",
+        "name": "Validate and cache last MQTT snapshot",
+        "func": "let s=msg.payload; if(Buffer.isBuffer(s))s=s.toString('utf8');\nif(typeof s==='string'){try{s=JSON.parse(s);}catch(e){node.warn('Invalid JSON cpslai2/data');return null;}}\nif(!s||s.cpsId!=='cpslai2'||s.source!=='OPC_UA'||!s.data||typeof s.data!=='object')return null;\nconst receivedAt=Date.now();\nflow.set('lai02_api_snapshot',s);\nflow.set('lai02_api_received_at',receivedAt);\nnode.status({fill:'green',shape:'dot',text:'snapshot received '+new Date(receivedAt).toLocaleTimeString()});\nreturn null;",
+        "outputs": 1,
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 600,
+        "y": 1220,
+        "wires": [
+            []
+        ]
+    },
+    {
+        "id": "f7632eb2208b09ec",
+        "type": "inject",
+        "z": "176ef49d6829985a",
+        "name": "History sample every 5 seconds",
+        "props": [
+            {
+                "p": "payload"
+            }
+        ],
+        "repeat": "5",
+        "crontab": "",
+        "once": true,
+        "onceDelay": "2",
+        "topic": "",
+        "payload": "",
+        "payloadType": "date",
+        "x": 270,
+        "y": 1290,
+        "wires": [
+            [
+                "a665812c173d95cf"
+            ]
+        ]
+    },
+    {
+        "id": "a665812c173d95cf",
+        "type": "function",
+        "z": "176ef49d6829985a",
+        "name": "Store bounded history from MQTT cache",
+        "func": "const s=flow.get('lai02_api_snapshot'); if(!s)return null;\nconst r=flow.get('lai02_api_received_at')||0; const h=flow.get('lai02_api_history')||[];\nif(h.length&&h[h.length-1].receivedAtMs===r)return null;\nh.push({receivedAtMs:r,recordedAt:new Date().toISOString(),publishedAt:s.publishedAt||s.timestamp||null,operationMode:s.derived?.operationMode||'UNKNOWN',snapshotComplete:s.snapshotComplete===true,data:s.data,derived:s.derived||null});\nflow.set('lai02_api_history',h.slice(-300));return null;",
+        "outputs": 1,
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 600,
+        "y": 1290,
+        "wires": [
+            []
+        ]
+    },
+    {
+        "id": "b5dd8496f372ceb2",
+        "type": "http in",
+        "z": "176ef49d6829985a",
+        "name": "GET /cpslai2/data",
+        "url": "/cpslai2/data",
+        "method": "get",
+        "upload": false,
+        "swaggerDoc": "",
+        "x": 190,
+        "y": 1458,
+        "wires": [
+            [
+                "12d62a20031c68f7"
+            ]
+        ]
+    },
+    {
+        "id": "12d62a20031c68f7",
+        "type": "function",
+        "z": "176ef49d6829985a",
+        "name": "Build DATA response",
+        "func": "const snapshot=flow.get('lai02_api_snapshot'); const r=flow.get('lai02_api_received_at')||0;\nconst now=Date.now();const receivedAgeMs=r?Math.max(0,now-r):null;\nconst staleAfterMs=Number(snapshot?.staleAfterMs)||6000;\nconst dataFresh=receivedAgeMs!==null&&receivedAgeMs<=staleAfterMs;\nconst communication={dataFresh,dataAgeMs:receivedAgeMs,staleAfterMs,receivedAt:r?new Date(r).toISOString():null};\nmsg.headers={'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store','Access-Control-Allow-Origin':'*'};\nif(!snapshot){msg.statusCode=503;msg.payload={schemaVersion:'1.0',cpsId:'cpslai2',error:'NO_SNAPSHOT_AVAILABLE',communication};return msg;}\nmsg.statusCode=200;\nmsg.payload={...snapshot,communication};return msg;",
+        "outputs": 1,
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 480,
+        "y": 1458,
+        "wires": [
+            [
+                "73a08635c9115541"
+            ]
+        ]
+    },
+    {
+        "id": "73a08635c9115541",
+        "type": "http response",
+        "z": "176ef49d6829985a",
+        "name": "HTTP data",
+        "statusCode": "",
+        "headers": {},
+        "x": 770,
+        "y": 1458,
+        "wires": []
+    },
+    {
+        "id": "f08671dc72858711",
+        "type": "http in",
+        "z": "176ef49d6829985a",
+        "name": "GET /cpslai2/status",
+        "url": "/cpslai2/status",
+        "method": "get",
+        "upload": false,
+        "swaggerDoc": "",
+        "x": 190,
+        "y": 1532,
+        "wires": [
+            [
+                "0370f8683b6cae52"
+            ]
+        ]
+    },
+    {
+        "id": "0370f8683b6cae52",
+        "type": "function",
+        "z": "176ef49d6829985a",
+        "name": "Build STATUS response",
+        "func": "const snapshot=flow.get('lai02_api_snapshot'); const r=flow.get('lai02_api_received_at')||0;\nconst now=Date.now();const receivedAgeMs=r?Math.max(0,now-r):null;\nconst staleAfterMs=Number(snapshot?.staleAfterMs)||6000;\nconst dataFresh=receivedAgeMs!==null&&receivedAgeMs<=staleAfterMs;\nconst communication={dataFresh,dataAgeMs:receivedAgeMs,staleAfterMs,receivedAt:r?new Date(r).toISOString():null};\nmsg.headers={'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store','Access-Control-Allow-Origin':'*'};\nif(!snapshot){msg.statusCode=503;msg.payload={schemaVersion:'1.0',cpsId:'cpslai2',error:'NO_SNAPSHOT_AVAILABLE',communication};return msg;}\nmsg.statusCode=200;\nconst mode=dataFresh&&snapshot.snapshotComplete===true?snapshot.derived?.operationMode||'UNKNOWN':'UNKNOWN';\nconst intervention=mode==='MANUAL'&&snapshot.data?.sys_man?.value===true&&snapshot.data?.sys_man?.valid===true&&snapshot.data?.sys_man?.stale===false;\nmsg.payload={schemaVersion:'1.0',cpsId:'cpslai2',displayName:snapshot.displayName,source:'OPC_UA',timestamp:new Date().toISOString(),operationMode:mode,operationalState:intervention?'INTERVENTION':'UNKNOWN',operationalStateEvidence:{reason:intervention?'MANUAL_MODE_INTERVENTION_REQUEST':'NO_VALIDATED_OPERATIONAL_STATE',sourceTag:intervention?'sys_man':null},derived:snapshot.derived||null,communication};return msg;",
+        "outputs": 1,
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 480,
+        "y": 1532,
+        "wires": [
+            [
+                "73b6094c5be66906"
+            ]
+        ]
+    },
+    {
+        "id": "73b6094c5be66906",
+        "type": "http response",
+        "z": "176ef49d6829985a",
+        "name": "HTTP status",
+        "statusCode": "",
+        "headers": {},
+        "x": 770,
+        "y": 1532,
+        "wires": []
+    },
+    {
+        "id": "4a4fa96e94a0d7bc",
+        "type": "http in",
+        "z": "176ef49d6829985a",
+        "name": "GET /cpslai2/health",
+        "url": "/cpslai2/health",
+        "method": "get",
+        "upload": false,
+        "swaggerDoc": "",
+        "x": 190,
+        "y": 1606,
+        "wires": [
+            [
+                "d0d88039ecb083bf"
+            ]
+        ]
+    },
+    {
+        "id": "d0d88039ecb083bf",
+        "type": "function",
+        "z": "176ef49d6829985a",
+        "name": "Build HEALTH response",
+        "func": "const snapshot=flow.get('lai02_api_snapshot'); const r=flow.get('lai02_api_received_at')||0;\nconst now=Date.now();const receivedAgeMs=r?Math.max(0,now-r):null;\nconst staleAfterMs=Number(snapshot?.staleAfterMs)||6000;\nconst dataFresh=receivedAgeMs!==null&&receivedAgeMs<=staleAfterMs;\nconst communication={dataFresh,dataAgeMs:receivedAgeMs,staleAfterMs,receivedAt:r?new Date(r).toISOString():null};\nmsg.headers={'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store','Access-Control-Allow-Origin':'*'};\nif(!snapshot){msg.statusCode=503;msg.payload={schemaVersion:'1.0',cpsId:'cpslai2',error:'NO_SNAPSHOT_AVAILABLE',communication};return msg;}\nmsg.statusCode=200;\nmsg.payload={schemaVersion:'1.0',cpsId:'cpslai2',displayName:snapshot.displayName,timestamp:new Date().toISOString(),health:null,current:null,score:null,healthState:'NOT_DERIVED',state:'NOT_DERIVED',communication,note:'No validated machine health model available.'};return msg;",
+        "outputs": 1,
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 480,
+        "y": 1606,
+        "wires": [
+            [
+                "3824743a1ea34f96"
+            ]
+        ]
+    },
+    {
+        "id": "3824743a1ea34f96",
+        "type": "http response",
+        "z": "176ef49d6829985a",
+        "name": "HTTP health",
+        "statusCode": "",
+        "headers": {},
+        "x": 770,
+        "y": 1606,
+        "wires": []
+    },
+    {
+        "id": "4adebd50d8bc9464",
+        "type": "http in",
+        "z": "176ef49d6829985a",
+        "name": "GET /cpslai2/oee",
+        "url": "/cpslai2/oee",
+        "method": "get",
+        "upload": false,
+        "swaggerDoc": "",
+        "x": 190,
+        "y": 1680,
+        "wires": [
+            [
+                "8aad8665d8b639aa"
+            ]
+        ]
+    },
+    {
+        "id": "8aad8665d8b639aa",
+        "type": "function",
+        "z": "176ef49d6829985a",
+        "name": "Build OEE response",
+        "func": "const snapshot=flow.get('lai02_api_snapshot'); const r=flow.get('lai02_api_received_at')||0;\nconst now=Date.now();const receivedAgeMs=r?Math.max(0,now-r):null;\nconst staleAfterMs=Number(snapshot?.staleAfterMs)||6000;\nconst dataFresh=receivedAgeMs!==null&&receivedAgeMs<=staleAfterMs;\nconst communication={dataFresh,dataAgeMs:receivedAgeMs,staleAfterMs,receivedAt:r?new Date(r).toISOString():null};\nmsg.headers={'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store','Access-Control-Allow-Origin':'*'};\nif(!snapshot){msg.statusCode=503;msg.payload={schemaVersion:'1.0',cpsId:'cpslai2',error:'NO_SNAPSHOT_AVAILABLE',communication};return msg;}\nmsg.statusCode=200;\nmsg.payload={schemaVersion:'1.0',cpsId:'cpslai2',displayName:snapshot.displayName,timestamp:new Date().toISOString(),oee:null,current:null,availability:null,performance:null,quality:null,status:'NOT_COMPUTED',calculationState:'NOT_COMPUTED',communication,note:'No validated production/OEE input model available.'};return msg;",
+        "outputs": 1,
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 480,
+        "y": 1680,
+        "wires": [
+            [
+                "d8bc9487887c5dea"
+            ]
+        ]
+    },
+    {
+        "id": "d8bc9487887c5dea",
+        "type": "http response",
+        "z": "176ef49d6829985a",
+        "name": "HTTP oee",
+        "statusCode": "",
+        "headers": {},
+        "x": 770,
+        "y": 1680,
+        "wires": []
+    },
+    {
+        "id": "9ee24f63f149b88c",
+        "type": "http in",
+        "z": "176ef49d6829985a",
+        "name": "GET /cpslai2/description",
+        "url": "/cpslai2/description",
+        "method": "get",
+        "upload": false,
+        "swaggerDoc": "",
+        "x": 190,
+        "y": 1754,
+        "wires": [
+            [
+                "2ced5b6eaa6b8cb6"
+            ]
+        ]
+    },
+    {
+        "id": "2ced5b6eaa6b8cb6",
+        "type": "function",
+        "z": "176ef49d6829985a",
+        "name": "Build DESCRIPTION response",
+        "func": "const snapshot=flow.get('lai02_api_snapshot'); const r=flow.get('lai02_api_received_at')||0;\nconst now=Date.now();const receivedAgeMs=r?Math.max(0,now-r):null;\nconst staleAfterMs=Number(snapshot?.staleAfterMs)||6000;\nconst dataFresh=receivedAgeMs!==null&&receivedAgeMs<=staleAfterMs;\nconst communication={dataFresh,dataAgeMs:receivedAgeMs,staleAfterMs,receivedAt:r?new Date(r).toISOString():null};\nmsg.headers={'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store','Access-Control-Allow-Origin':'*'};\nif(!snapshot){msg.statusCode=503;msg.payload={schemaVersion:'1.0',cpsId:'cpslai2',error:'NO_SNAPSHOT_AVAILABLE',communication};return msg;}\nmsg.statusCode=200;\nmsg.payload={schemaVersion:'1.0',cpsId:'cpslai2',formalId:'CPS-LAI-02',assetName:snapshot.cpsName||'JoiningStationLAI',displayName:snapshot.displayName||'CPS-LAI-02 – Joining Station',assetType:'Joining Station',integration:{adapter:'Node-RED',opcUaEndpoint:snapshot.endpoint,mqttBroker:'localhost:1883',baseTopic:'cpslai2',accessMode:'READ_ONLY'},timestamp:new Date().toISOString()};return msg;",
+        "outputs": 1,
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 480,
+        "y": 1754,
+        "wires": [
+            [
+                "66f1106b6e455c1c"
+            ]
+        ]
+    },
+    {
+        "id": "66f1106b6e455c1c",
+        "type": "http response",
+        "z": "176ef49d6829985a",
+        "name": "HTTP description",
+        "statusCode": "",
+        "headers": {},
+        "x": 770,
+        "y": 1754,
+        "wires": []
+    },
+    {
+        "id": "b05705ab2cba300a",
+        "type": "http in",
+        "z": "176ef49d6829985a",
+        "name": "GET /cpslai2/summary",
+        "url": "/cpslai2/summary",
+        "method": "get",
+        "upload": false,
+        "swaggerDoc": "",
+        "x": 190,
+        "y": 1828,
+        "wires": [
+            [
+                "4ccedd06731fadf8"
+            ]
+        ]
+    },
+    {
+        "id": "4ccedd06731fadf8",
+        "type": "function",
+        "z": "176ef49d6829985a",
+        "name": "Build SUMMARY response",
+        "func": "const snapshot=flow.get('lai02_api_snapshot'); const r=flow.get('lai02_api_received_at')||0;\nconst now=Date.now();const receivedAgeMs=r?Math.max(0,now-r):null;\nconst staleAfterMs=Number(snapshot?.staleAfterMs)||6000;\nconst dataFresh=receivedAgeMs!==null&&receivedAgeMs<=staleAfterMs;\nconst communication={dataFresh,dataAgeMs:receivedAgeMs,staleAfterMs,receivedAt:r?new Date(r).toISOString():null};\nmsg.headers={'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store','Access-Control-Allow-Origin':'*'};\nif(!snapshot){msg.statusCode=503;msg.payload={schemaVersion:'1.0',cpsId:'cpslai2',error:'NO_SNAPSHOT_AVAILABLE',communication};return msg;}\nmsg.statusCode=200;\nconst mode=dataFresh&&snapshot.snapshotComplete===true?snapshot.derived?.operationMode||'UNKNOWN':'UNKNOWN';const intervention=mode==='MANUAL'&&snapshot.data?.sys_man?.valid===true&&snapshot.data?.sys_man?.stale===false&&snapshot.data?.sys_man?.value===true;\nmsg.payload={schemaVersion:'1.0',cpsId:'cpslai2',displayName:snapshot.displayName,assetName:snapshot.cpsName,timestamp:new Date().toISOString(),source:'OPC_UA',endpoint:snapshot.endpoint,operationMode:mode,operationalState:intervention?'INTERVENTION':'UNKNOWN',healthState:'NOT_DERIVED',oeeStatus:'NOT_COMPUTED',communication,data:snapshot.data,derived:snapshot.derived||null};return msg;",
+        "outputs": 1,
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 480,
+        "y": 1828,
+        "wires": [
+            [
+                "0be587b89a130803"
+            ]
+        ]
+    },
+    {
+        "id": "0be587b89a130803",
+        "type": "http response",
+        "z": "176ef49d6829985a",
+        "name": "HTTP summary",
+        "statusCode": "",
+        "headers": {},
+        "x": 770,
+        "y": 1828,
+        "wires": []
+    },
+    {
+        "id": "de8b695e4f69d3d1",
+        "type": "http in",
+        "z": "176ef49d6829985a",
+        "name": "GET /cpslai2/history",
+        "url": "/cpslai2/history",
+        "method": "get",
+        "upload": false,
+        "swaggerDoc": "",
+        "x": 190,
+        "y": 1902,
+        "wires": [
+            [
+                "cbe88cfe62ec0859"
+            ]
+        ]
+    },
+    {
+        "id": "cbe88cfe62ec0859",
+        "type": "function",
+        "z": "176ef49d6829985a",
+        "name": "Build HISTORY response",
+        "func": "const snapshot=flow.get('lai02_api_snapshot'); const r=flow.get('lai02_api_received_at')||0;\nconst now=Date.now();const receivedAgeMs=r?Math.max(0,now-r):null;\nconst staleAfterMs=Number(snapshot?.staleAfterMs)||6000;\nconst dataFresh=receivedAgeMs!==null&&receivedAgeMs<=staleAfterMs;\nconst communication={dataFresh,dataAgeMs:receivedAgeMs,staleAfterMs,receivedAt:r?new Date(r).toISOString():null};\nmsg.headers={'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store','Access-Control-Allow-Origin':'*'};\nif(!snapshot){msg.statusCode=503;msg.payload={schemaVersion:'1.0',cpsId:'cpslai2',error:'NO_SNAPSHOT_AVAILABLE',communication};return msg;}\nmsg.statusCode=200;\nconst h=flow.get('lai02_api_history')||[];const limit=Math.min(300,Math.max(1,Math.floor(Number(msg.req?.query?.limit)||100)));\nmsg.payload={schemaVersion:'1.0',cpsId:'cpslai2',displayName:snapshot.displayName,source:'OPC_UA',generatedAt:new Date().toISOString(),count:Math.min(h.length,limit),totalBuffered:h.length,samplingPeriodSeconds:5,maxBufferedSamples:300,history:h.slice(-limit),communication};return msg;",
+        "outputs": 1,
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 480,
+        "y": 1902,
+        "wires": [
+            [
+                "ac9ae0d5d9998b27"
+            ]
+        ]
+    },
+    {
+        "id": "ac9ae0d5d9998b27",
+        "type": "http response",
+        "z": "176ef49d6829985a",
+        "name": "HTTP history",
+        "statusCode": "",
+        "headers": {},
+        "x": 770,
+        "y": 1902,
+        "wires": []
+    },
+    {
+        "id": "609f1b4bf8254645",
+        "type": "comment",
+        "z": "176ef49d6829985a",
+        "name": "CPS-LAI-01 REST API (READ ONLY)",
+        "info": "GET-only API. Reads global.cpslai1_latest, global.cpslai1_last_update_ms and global.cpslai1_opcua_status.",
+        "x": 410,
+        "y": 1380,
+        "wires": []
+    },
+    {
+        "id": "cpslai2_synth_scope",
+        "type": "comment",
+        "z": "176ef49d6829985a",
+        "name": "Synthetic indicators from existing MQTT telemetry only",
+        "info": "Consumes only cpslai2/data. No OPC UA nodes, commands, HTTP routes, runtime APIs, governance, PPU or HCM integration.",
+        "x": 300,
+        "y": 2060,
+        "wires": []
+    },
+    {
+        "id": "cpslai2_synth_data_in",
+        "type": "mqtt in",
+        "z": "176ef49d6829985a",
+        "name": "Consume cpslai2/data",
+        "topic": "cpslai2/data",
+        "qos": "1",
+        "datatype": "auto",
+        "broker": "cpslai2_mqtt_broker",
+        "nl": false,
+        "rap": true,
+        "rh": 0,
+        "inputs": 0,
+        "x": 150,
+        "y": 2140,
+        "wires": [
+            []
+        ]
+    },
+    {
+        "id": "cpslai2_synth_calculate",
+        "type": "function",
+        "z": "176ef49d6829985a",
+        "name": "Calculate evidence-gated synthetic OEE & Health",
+        "func": "const P = Object.freeze({\n  plannedWindowMs: 60000,\n  expectedSampleIntervalMs: 1000,\n  syntheticPerformanceRatio: 0.90,\n  syntheticQualityRatio: 0.98,\n  maxEvidenceAgeMs: 6000,\n  healthHealthyThreshold: 85,\n  healthDegradedThreshold: 60\n});\n\nconst now = Date.now();\nconst parse = value => {\n  if (Buffer.isBuffer(value)) value = value.toString('utf8');\n  if (typeof value === 'string') {\n    try { value = JSON.parse(value); } catch { return null; }\n  }\n  return value && typeof value === 'object' && !Array.isArray(value) ? value : null;\n};\nconst time = value => {\n  const parsed = Date.parse(value || '');\n  return Number.isFinite(parsed) ? parsed : null;\n};\nconst clamp = value => Math.max(0, Math.min(100, value));\n\nif (msg.topic !== 'cpslai2/data') return null;\nconst data = parse(msg.payload);\nif (data?.cpsId !== 'cpslai2') return null;\n\nconst publishedAtMs = time(data.publishedAt || data.timestamp);\nconst declaredFreshnessMs = Number(data.staleAfterMs);\nconst freshnessLimitMs = Number.isFinite(declaredFreshnessMs) && declaredFreshnessMs > 0\n  ? Math.min(declaredFreshnessMs, P.maxEvidenceAgeMs)\n  : P.maxEvidenceAgeMs;\nconst envelopeAgeMs = publishedAtMs === null || publishedAtMs > now\n  ? freshnessLimitMs + 1\n  : now - publishedAtMs;\nconst markers = [\n  { tag: 'GCT_0', nodeId: 'ns=3;s=\"GCT_0\"' },\n  { tag: 'sys_man', nodeId: 'ns=3;s=\"sys_man\"' },\n  { tag: 'sys_sup', nodeId: 'ns=3;s=\"sys_sup\"' },\n  { tag: 'sys_man2', nodeId: 'ns=3;s=\"sys_man2\"' }\n];\nconst samples = data.data || {};\nconst sampleValid = marker => {\n  const sample = samples[marker.tag];\n  const collectedAtMs = time(sample?.collectedAt);\n  return !!sample && sample.nodeId === marker.nodeId &&\n    String(sample.dataType || sample.datatype || '').toLowerCase() === 'boolean' &&\n    sample.valid === true && sample.stale !== true &&\n    /^Good(?:\\b|\\s|\\()/i.test(String(sample.statusCode || sample.quality || '')) &&\n    typeof sample.value === 'boolean' && collectedAtMs !== null && collectedAtMs <= now &&\n    now - collectedAtMs <= freshnessLimitMs;\n};\nconst validCount = markers.filter(sampleValid).length;\nconst goodCount = markers.filter(marker => {\n  const sample = samples[marker.tag];\n  return sampleValid(marker) && /^Good(?:\\b|\\s|\\()/i.test(String(sample.statusCode || sample.quality || ''));\n}).length;\nconst currentMode = data.derived?.operationMode || 'UNKNOWN';\nconst semanticValid = data.derived?.semanticValidationStatus === 'PHYSICALLY_VALIDATED' &&\n  time(data.derived?.derivedAt) !== null && currentMode !== 'UNKNOWN';\nconst evidenceValid = envelopeAgeMs <= freshnessLimitMs && semanticValid &&\n  validCount === markers.length && goodCount === markers.length;\n\nlet healthHistory = flow.get('cpslai2_synthetic_health_history') || {\n  lastMode: null, transitions: 0, invalidSnapshots: 0, totalSnapshots: 0\n};\nhealthHistory.totalSnapshots++;\nif (!evidenceValid) healthHistory.invalidSnapshots++;\nif (evidenceValid && healthHistory.lastMode && healthHistory.lastMode !== currentMode) {\n  healthHistory.transitions++;\n}\nif (evidenceValid) healthHistory.lastMode = currentMode;\nflow.set('cpslai2_synthetic_health_history', healthHistory);\n\nlet oeeWindow = flow.get('cpslai2_synthetic_oee_window') || null;\nlet lastOee = flow.get('cpslai2_synthetic_last_oee') || null;\nconst automaticEvidence = evidenceValid && currentMode === 'AUTOMATIC';\nconst wasAutomatic = oeeWindow?.active === true;\n\nif (!automaticEvidence) {\n  oeeWindow = null;\n  flow.set('cpslai2_synthetic_oee_window', null);\n} else {\n  if (!wasAutomatic) {\n    oeeWindow = {\n      active: true,\n      startedAt: publishedAtMs,\n      lastSnapshotAt: publishedAtMs,\n      observedMs: 0,\n      snapshotCount: 0\n    };\n  } else if (publishedAtMs > oeeWindow.lastSnapshotAt) {\n    const duration = publishedAtMs - oeeWindow.lastSnapshotAt;\n    if (duration <= freshnessLimitMs) oeeWindow.observedMs += duration;\n    oeeWindow.lastSnapshotAt = publishedAtMs;\n  }\n  oeeWindow.snapshotCount++;\n  flow.set('cpslai2_synthetic_oee_window', oeeWindow);\n}\n\nconst emittedAt = new Date(now).toISOString();\nlet oeePayload;\nif (automaticEvidence) {\n  const elapsedMs = Math.max(\n    P.expectedSampleIntervalMs,\n    publishedAtMs - oeeWindow.startedAt + P.expectedSampleIntervalMs\n  );\n  const observedMs = Math.max(\n    P.expectedSampleIntervalMs,\n    oeeWindow.observedMs + P.expectedSampleIntervalMs\n  );\n  const availability = clamp(100 * observedMs / elapsedMs);\n  const performance = 100 * P.syntheticPerformanceRatio;\n  const quality = 100 * P.syntheticQualityRatio;\n  const oee = availability * performance * quality / 10000;\n  const calculatedAt = new Date(publishedAtMs).toISOString();\n  const window = {\n    basis: 'CURRENT_VALIDATED_AUTOMATIC_PERIOD',\n    windowStart: new Date(oeeWindow.startedAt).toISOString(),\n    windowEnd: calculatedAt,\n    plannedWindowMs: P.plannedWindowMs,\n    plannedElapsedMs: elapsedMs,\n    observedMs,\n    automaticMs: observedMs,\n    baselineOnly: oeeWindow.snapshotCount === 1,\n    snapshotCount: oeeWindow.snapshotCount\n  };\n  const componentStatus = {\n    availability: { value: availability, state: 'COMPUTED', origin: 'PHYSICAL_EVIDENCE', basis: 'validated evidence coverage inside the current AUTOMATIC period' },\n    performance: { value: performance, state: 'COMPUTED', origin: 'SYNTHETIC_ESTIMATE', basis: 'configured 90% hypothesis; no measured production count is implied' },\n    quality: { value: quality, state: 'COMPUTED', origin: 'SYNTHETIC_ESTIMATE', basis: 'configured 98% hypothesis; not measured good/total production' },\n    oee: { value: oee, state: 'COMPUTED', origin: 'SYNTHETIC_ESTIMATE', basis: 'availability x performance x quality' }\n  };\n  lastOee = {\n    calculatedAt,\n    oee: { current: oee, availability, performance, quality, unit: 'percent' },\n    window,\n    componentStatus\n  };\n  flow.set('cpslai2_synthetic_last_oee', lastOee);\n  oeePayload = {\n    schemaVersion: '1.2', cpsId: 'cpslai2', timestamp: emittedAt, calculatedAt,\n    indicatorClass: 'SYNTHETIC', calculationState: 'SYNTHETIC',\n    evidenceStatus: 'CURRENT_PHYSICAL_TELEMETRY', currentMode,\n    sourceTopics: ['cpslai2/data'], parameters: P, window,\n    optionalExperimentalEvidence: { used: false, metricSessionId: null },\n    oee: lastOee.oee, componentStatus\n  };\n} else {\n  const reason = !evidenceValid\n    ? (currentMode === 'UNKNOWN' ? 'MODE_UNKNOWN_OR_INVALID_TELEMETRY' : 'INVALID_OR_STALE_TELEMETRY')\n    : `MODE_${currentMode}_NOT_AUTOMATIC`;\n  const held = !!lastOee;\n  const nullOee = { current: null, availability: null, performance: null, quality: null, unit: 'percent' };\n  oeePayload = {\n    schemaVersion: '1.2', cpsId: 'cpslai2', timestamp: emittedAt,\n    calculatedAt: held ? lastOee.calculatedAt : null,\n    indicatorClass: 'SYNTHETIC', calculationState: held ? 'HELD_LAST_VALUE' : 'NOT_COMPUTED',\n    evidenceStatus: evidenceValid ? 'CURRENT_NON_AUTOMATIC_MODE' : 'DEGRADED_PHYSICAL_TELEMETRY',\n    reason, currentMode, sourceTopics: ['cpslai2/data'], parameters: P,\n    window: held ? lastOee.window : null,\n    optionalExperimentalEvidence: { used: false, metricSessionId: null },\n    oee: held ? lastOee.oee : nullOee,\n    componentStatus: held\n      ? Object.fromEntries(Object.entries(lastOee.componentStatus).map(([key, value]) => [key, { ...value, state: 'HELD_LAST_VALUE' }]))\n      : Object.fromEntries(['availability', 'performance', 'quality', 'oee'].map(key => [key, { value: null, state: 'NOT_COMPUTED' }]))\n  };\n}\n\nlet healthPayload;\nif (evidenceValid) {\n  const freshnessScore = clamp(100 * (1 - envelopeAgeMs / freshnessLimitMs));\n  const validityScore = 25 * validCount / markers.length;\n  const opcQualityScore = 25 * goodCount / markers.length;\n  const stabilityScore = clamp(20 - Math.min(20, healthHistory.transitions * 4) -\n    Math.min(10, 10 * healthHistory.invalidSnapshots / healthHistory.totalSnapshots));\n  const health = clamp(.30 * freshnessScore + validityScore + opcQualityScore + stabilityScore);\n  const healthState = health >= P.healthHealthyThreshold ? 'SYNTHETIC_HEALTHY'\n    : health >= P.healthDegradedThreshold ? 'SYNTHETIC_DEGRADED' : 'SYNTHETIC_CRITICAL';\n  healthPayload = {\n    schemaVersion: '1.2', cpsId: 'cpslai2', timestamp: emittedAt,\n    indicatorClass: 'SYNTHETIC', calculationState: 'SYNTHETIC',\n    evidenceStatus: 'CURRENT_PHYSICAL_TELEMETRY', currentMode,\n    sourceTopics: ['cpslai2/data'], parameters: P,\n    health: {\n      current: health, score: health, healthState, unit: 'percent',\n      origin: 'PHYSICAL_EVIDENCE', source: 'TELEMETRY_INTEGRITY_MODEL',\n      basis: 'freshness, validity, OPC UA quality and marker stability',\n      factors: { freshnessScore, validityScore, opcQualityScore, stabilityScore }\n    }\n  };\n} else {\n  healthPayload = {\n    schemaVersion: '1.2', cpsId: 'cpslai2', timestamp: emittedAt,\n    indicatorClass: 'SYNTHETIC', calculationState: 'NOT_COMPUTED',\n    evidenceStatus: 'DEGRADED_PHYSICAL_TELEMETRY',\n    reason: currentMode === 'UNKNOWN' ? 'MODE_UNKNOWN_OR_INVALID_TELEMETRY' : 'INVALID_OR_STALE_TELEMETRY',\n    currentMode, sourceTopics: ['cpslai2/data'], parameters: P,\n    health: { current: null, score: null, healthState: 'NOT_COMPUTED', unit: 'percent' }\n  };\n}\n\nreturn [\n  { topic: 'cpslai2/synthetic-oee', qos: 1, retain: false, payload: JSON.stringify(oeePayload) },\n  { topic: 'cpslai2/synthetic-health', qos: 1, retain: false, payload: JSON.stringify(healthPayload) }\n];",
+        "outputs": 2,
+        "timeout": 0,
+        "noerr": 0,
+        "initialize": "",
+        "finalize": "",
+        "libs": [],
+        "x": 480,
+        "y": 2140,
+        "wires": [
+            [],
+            []
+        ]
+    },
+    {
+        "id": "cpslai2_synth_oee_out",
+        "type": "mqtt out",
+        "z": "176ef49d6829985a",
+        "name": "Publish cpslai2/synthetic-oee",
+        "topic": "cpslai2/synthetic-oee",
+        "qos": "1",
+        "retain": "false",
+        "broker": "cpslai2_mqtt_broker",
+        "x": 840,
+        "y": 2120,
+        "wires": []
+    },
+    {
+        "id": "cpslai2_synth_health_out",
+        "type": "mqtt out",
+        "z": "176ef49d6829985a",
+        "name": "Publish cpslai2/synthetic-health",
+        "topic": "cpslai2/synthetic-health",
+        "qos": "1",
+        "retain": "false",
+        "broker": "cpslai2_mqtt_broker",
+        "x": 850,
+        "y": 2180,
+        "wires": []
+    },
+    {
+        "id": "cpslai2_opcua_endpoint",
+        "type": "OpcUa-Endpoint",
+        "endpoint": "opc.tcp://192.168.1.20:4840",
+        "secpol": "None",
+        "secmode": "None",
+        "none": true,
+        "login": false
+    },
+    {
+        "id": "cpslai2_mqtt_broker",
+        "type": "mqtt-broker",
+        "name": "ACSM Mosquitto localhost – cpslai2",
+        "broker": "localhost",
+        "port": "1883",
+        "clientid": "nodered-cpslai2-physical-telemetry",
+        "autoConnect": true,
+        "usetls": false,
+        "protocolVersion": "4",
+        "keepalive": "60",
+        "cleansession": true,
+        "autoUnsubscribe": true,
+        "birthTopic": "",
+        "birthQos": "0",
+        "birthPayload": "",
+        "birthMsg": {},
+        "closeTopic": "",
+        "closeQos": "0",
+        "closePayload": "",
+        "closeMsg": {},
+        "willTopic": "",
+        "willQos": "0",
+        "willPayload": "",
+        "willMsg": {}
+    },
+    {
+        "id": "acsm_mqtt_broker",
+        "type": "mqtt-broker",
+        "name": "ACSM Mosquitto localhost",
+        "broker": "localhost",
+        "port": "1883",
+        "clientid": "nodered-cpslai2-alert",
+        "autoConnect": true,
+        "usetls": false,
+        "protocolVersion": "4",
+        "keepalive": "60",
+        "cleansession": true,
+        "autoUnsubscribe": true,
+        "birthTopic": "",
+        "birthQos": "0",
+        "birthPayload": "",
+        "birthMsg": {},
+        "closeTopic": "",
+        "closeQos": "0",
+        "closePayload": "",
+        "closeMsg": {},
+        "willTopic": "",
+        "willQos": "0",
+        "willPayload": "",
+        "willMsg": {},
+        "userProps": "",
+        "sessionExpiry": ""
+    }
+]

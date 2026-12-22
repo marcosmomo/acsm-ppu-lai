@@ -1,0 +1,56 @@
+{
+  "schemaVersion": "1.0",
+  "recordType": "HUMAN_PHYSICAL_SORTING_CONFIRMATION",
+  "cpsId": "cpslai3",
+  "recordedAt": "2026-12-21",
+  "contributor": {
+    "role": "researcher physically present at LAI/UFSC",
+    "identityProvided": false,
+    "signatureProvided": false
+  },
+  "physicalMapping": {
+    "RAMP_1": "SILVER",
+    "RAMP_2": "RED",
+    "RAMP_3": "BLACK",
+    "physicalRampCount": 3
+  },
+  "experiments": [
+    {
+      "analyticalExperimentId": "cpslai3-sorting-silver-001",
+      "originalExperimentId": "cpslai3-sorting-silver-001",
+      "category": "SILVER",
+      "physicalOperationCount": 3,
+      "confirmedDestination": "RAMP_1",
+      "correctDestinationCount": 3
+    },
+    {
+      "analyticalExperimentId": "cpslai3-sorting-red-001",
+      "originalExperimentId": "cpslai3-sorting-silver-001",
+      "identifierDivergence": "Experiment identifier was not updated before collection; analytical ID derived from the human-confirmed red window.",
+      "category": "RED",
+      "physicalOperationCount": 3,
+      "confirmedDestination": "RAMP_2",
+      "correctDestinationCount": 3
+    },
+    {
+      "analyticalExperimentId": "cpslai3-sorting-black-001",
+      "originalExperimentId": "cpslai3-sorting-black-001",
+      "category": "BLACK",
+      "physicalOperationCount": 3,
+      "confirmedDestination": "RAMP_3",
+      "correctDestinationCount": 3
+    }
+  ],
+  "aggregate": {
+    "physicalOperationCount": 9,
+    "humanConfirmedCorrectDestinationCount": 9,
+    "humanObservedQuality": "9/9",
+    "autonomousCpsQualityMetric": false
+  },
+  "limitations": [
+    "Confirmation is limited to the identified experimental windows.",
+    "The record is not a digital signature or independent chain of custody.",
+    "Human-confirmed destination is not interchangeable with actuator command or inferred category.",
+    "No transparent pieces and no fourth physical ramp were observed."
+  ]
+}

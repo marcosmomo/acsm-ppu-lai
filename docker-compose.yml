@@ -105,12 +105,14 @@ services:
 
   cps-lai-01-cognitive:
     build:
-      context: ./services/cps-lai-01-cognitive
+      context: .
+      dockerfile: services/cps-lai-01-cognitive/Dockerfile
     image: acsm-cps-lai-01-cognitive:latest
     container_name: acsm-cps-lai-01-cognitive
     restart: unless-stopped
     environment:
       CPSLAI1_COGNITIVE_ENABLED: "${CPSLAI1_COGNITIVE_ENABLED:-false}"
+      CPSLAI1_LEARNING_CHECKPOINT_PATH: /workspace/services/cps-lai-01-cognitive/data/physical-learning-v1.checkpoint.json
       MQTT_URL: mqtt://acsm-mosquitto:1883
       MQTT_CLIENT_ID: cpslai1-cognitive
       COGNITIVE_MINIMUM_SAMPLES: "5"
@@ -122,6 +124,8 @@ services:
       NODE_ENV: production
     depends_on:
       - acsm-mosquitto
+    volumes:
+      - ./services/cps-lai-01-cognitive/data:/workspace/services/cps-lai-01-cognitive/data
     networks:
       - acsm-network
 

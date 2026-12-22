@@ -494,8 +494,9 @@ test('known competing Node-RED flows have no automatic telemetry inject while di
   assert.equal(mqttSmoke.filter((node) => node.type === 'inject').every((node) => !node.repeat && node.once === false), true);
 });
 
-test('ACSM status handling is a second Health publisher and is documented as a limitation', () => {
-  assert.match(contextSource, /if \(isCpsLai1Status\) \{[\s\S]*publishCpsOperationalHealth\(/);
+test('ACSM status handling no longer publishes a competing CPS-LAI-01 Health', () => {
+  assert.doesNotMatch(contextSource, /publishCpsOperationalHealth\(/);
+  assert.match(contextSource, /validateCpsLai1PhysicalHealth\(/);
   assert.match(operationalHealthSource, /client\.publish\(topic, JSON\.stringify\(payload\), \{ qos: 1, retain: true \}\)/);
   const demoHealth = flow.find((node) => node.type === 'mqtt out' && node.topic === 'cpslai1/health');
   assert.equal(demoHealth.retain, 'false');

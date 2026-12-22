@@ -3,6 +3,7 @@ import {
   getGovernanceProfile,
   updateGovernanceProfile,
 } from '../../../../../services/governance/governanceStore';
+import { assertPolicyRevisionPlugPhase } from '../../../../../lib/governance/policyRevisionLifecycleGuard.mjs';
 import { jsonError, jsonOk, readJsonBody } from '../../_response';
 
 export async function GET(_request, { params }) {
@@ -24,6 +25,10 @@ export async function POST(request, { params }) {
         error.status = 400;
         error.details = { code: 'GOVERNANCE_IDENTITY_REQUIRED' };
         throw error;
+      }
+      const current = getGovernanceProfile(cpsId);
+      if (current?.pendingRevision?.profileId === body.profileId) {
+        assertPolicyRevisionPlugPhase(cpsId, body);
       }
       return jsonOk(
         updateGovernanceProfile(

@@ -76,7 +76,7 @@ test('adapter implements mapped, unmapped, absence, approval, invalidity, and co
   }).status, 'SEMANTIC_CONFLICT');
 });
 
-test('GET Plug recognizes all official CPS and remains independent from remote services', async () => {
+test('semantic identification remains available to the explicit Plug workflow', async () => {
   updatePlugSnapshot({
     acsmId: 'acsm1', operationallyLinked: 0,
     assets: [asset('cpslai1'), asset('cpslai2'), asset('cpslai3'), asset('legacy-cps')],
@@ -104,14 +104,14 @@ test('GET Plug recognizes all official CPS and remains independent from remote s
   }
 });
 
-test('Plug POST and governance implementation are not coupled to semantic recognition', () => {
+test('GET is observational and semantic identification is executed only by explicit Plug', () => {
   const route = fs.readFileSync('app/api/acsm/plug/route.js', 'utf8');
   const handler = fs.readFileSync('lib/acsm/plugPostHandler.mjs', 'utf8');
   const plugUi = fs.readFileSync('components/PlugFase.js', 'utf8');
-  assert.match(route, /enrichPlugStateWithSemanticIdentification\(getPlugState\(\)\)/);
-  assert.doesNotMatch(handler, /SemanticIdentification|identifyCpsSemantics|ECLASS/);
-  assert.doesNotMatch(route.slice(route.indexOf('export async function POST')), /enrichPlugStateWithSemanticIdentification/);
+  assert.match(route, /NextResponse\.json\(getPlugState\(\)/);
+  assert.match(handler, /identifyCpsSemantics\(asset\)/);
+  assert.match(handler, /integrationVerification/);
+  assert.doesNotMatch(route.slice(route.indexOf('export async function GET'), route.indexOf('const post')), /identifyCpsSemantics|enrichPlugStateWithSemanticIdentification/);
   assert.match(plugUi, /Semantic Identification/);
   assert.match(plugUi, /Informational only/);
-  assert.match(plugUi, /Semantic provenance/);
 });

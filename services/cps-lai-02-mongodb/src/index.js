@@ -14,7 +14,7 @@ const required = {
   hcm_knowledge: ['cpsId','knowledgeId','source','createdAt','originalKnowledge','dataSpace'],
 };
 const validatorFor = (name) => ({ $jsonSchema: { bsonType:'object', required:required[name], properties:{ cpsId:{enum:[CPS_ID]}, dataSpace:{bsonType:'object'} } } });
-export const TOPICS = Object.freeze({ operational: ['cpslai2/data','cpslai2/status','cpslai2/oee','cpslai2/health'], cognitive: 'acsm/cpslai2/learning', ppu: 'cpslai2/ppu/events' });
+export const TOPICS = Object.freeze({ operational: ['cpslai2/data','cpslai2/status','cpslai2/oee','cpslai2/health'], physical: ['cpslai2/physical/batch'], cognitive: 'acsm/cpslai2/learning', ppu: 'cpslai2/ppu/events' });
 const hash = (v) => createHash('sha256').update(JSON.stringify(v)).digest('hex');
 const date = (v) => { const d = new Date(v); if (!v || !Number.isFinite(d.getTime())) throw new Error('invalid_timestamp'); return d; };
 const assertCps = (v) => { if (String(v).toLowerCase() !== CPS_ID) throw new Error('cps_id_mismatch'); };
@@ -27,6 +27,11 @@ export function mapMessage(kind, { topic, payload, receivedAt = new Date(), qos 
     if (!TOPICS.operational.includes(topic)) throw new Error('unsupported_topic');
     const sourceTimestamp = date(body.timestamp || body.publishedAt);
     return { ...common, recordId: randomUUID(), recordType: topic.split('/').at(-1), topic, sourceTimestamp, receivedAt: recordedAt, dedupeKey: hash([CPS_ID, topic, sourceTimestamp.toISOString(), contentHash]), projection: body.operationalState !== undefined ? { operationalState: body.operationalState } : {}, dataSpace: asset('operational', contentHash, sourceTimestamp) };
+  }
+  if (kind === 'physical') {
+    if (!TOPICS.physical.includes(topic) || !['BATCH_SNAPSHOT','READ_FAILURE'].includes(body.eventType)) throw new Error('unsupported_physical_topic_or_event');
+    const identity=String(body.batchId||body.eventId||contentHash);
+    return { _id: hash([CPS_ID,topic,identity]), cpsId:CPS_ID, experimentId:body.experimentId||null, eventType:body.eventType, batchId:body.batchId||null, collectedAt:body.collectedAt||null, receivedAt:recordedAt, evidenceOrigin:'PHYSICAL_OPCUA', sourceTopic:topic, contentHash, record:body };
   }
   if (kind === 'cognitive') {
     const samples=Number(body.evidenceWindow?.sampleCount||0), minimum=Number(body.evidenceWindow?.minimumSamples||1);
@@ -48,10 +53,14 @@ export async function initialize(config = loadConfig(), { clientFactory = (u,o) 
   }
   const definitions=[['operational_records',{cpsId:1,topic:1,dedupeKey:1}],['cognitive_knowledge',{cpsId:1,contentHash:1}],['ppu_events',{cpsId:1,eventId:1}],['hcm_episodes',{episodeId:1}],['hcm_knowledge',{knowledgeId:1}]];
   for(const[name,key]of definitions){const collection=db.collection(name);const indexes=await collection.listIndexes().toArray();if(indexes.some(index=>JSON.stringify(index.key)===JSON.stringify(key)))continue;await collection.createIndex(key,{unique:true});}
+  const operational=db.collection('operational_records');
+  const queryKey={cpsId:1,sourceTimestamp:-1,recordId:-1};
+  const operationalIndexes=await operational.listIndexes().toArray();
+  if(!operationalIndexes.some(index=>JSON.stringify(index.key)===JSON.stringify(queryKey)))await operational.createIndex(queryKey,{unique:false});
   return { client, db };
 }
 export function prepareAdapters(config = loadConfig()) {
-  return Object.freeze({ enabled: { operational: config.operationalEnabled, cognitive: config.cognitiveEnabled, ppu: config.ppuEnabled, hcm: config.hcmEnabled }, topics: TOPICS,
+  return Object.freeze({ enabled: { operational: config.operationalEnabled, physical: config.physicalEnabled, cognitive: config.cognitiveEnabled, ppu: config.ppuEnabled, hcm: config.hcmEnabled }, topics: TOPICS,
     spools: Object.fromEntries(Object.keys(config.spool).map(k => [k, new PersistentSpool(config.spool[k], config.deadLetter[k])])) });
 }
 const identity = { operational_records: d => ({ cpsId:d.cpsId,topic:d.topic,dedupeKey:d.dedupeKey }), cognitive_knowledge: d => ({ cpsId:d.cpsId,contentHash:d.contentHash }), ppu_events: d => ({ cpsId:d.cpsId,eventId:d.eventId }), hcm_episodes: d => ({ episodeId:d.episodeId }), hcm_knowledge: d => ({ knowledgeId:d.knowledgeId }) };
@@ -64,10 +73,10 @@ export async function storeIdempotent(db, collection, document) {
     if (document.expectedRevision !== Number(existing.revision || 1)) throw Object.assign(new Error('HCM revision conflict.'), { code: 'MONGODB_HCM_REVISION_CONFLICT' });
     await db.collection(collection).replaceOne(key, document); return { created: false, updated: true, document };
   }
-  const key=identity[collection](document); const result=await db.collection(collection).updateOne(key,{$setOnInsert:document},{upsert:true});
+  const key=collection==='physical_validation_records'?{_id:document._id}:identity[collection](document); const result=await db.collection(collection).updateOne(key,{$setOnInsert:document},{upsert:true});
   return { created: result.upsertedCount===1, document: await db.collection(collection).findOne(key) };
 }
 export function createIngestion({ kind, collection, db, spool }) {
-  return { async accept(envelope) { const document=mapMessage(kind,envelope); const dedupeKey=kind==='operational'?document.dedupeKey:document.eventId||document.knowledgeId||document.episodeId; await spool.enqueue({ ...envelope, payload: Buffer.isBuffer(envelope.payload)?envelope.payload.toString('utf8'):envelope.payload, receivedAt:new Date(envelope.receivedAt||Date.now()).toISOString(), dedupeKey }); await this.drain(); return document; },
+  return { async accept(envelope) { const document=mapMessage(kind,envelope); const dedupeKey=document._id|| (kind==='operational'?document.dedupeKey:document.eventId||document.knowledgeId||document.episodeId); await spool.enqueue({ ...envelope, payload: Buffer.isBuffer(envelope.payload)?envelope.payload.toString('utf8'):envelope.payload, receivedAt:new Date(envelope.receivedAt||Date.now()).toISOString(), dedupeKey }); await this.drain(); return document; },
     async drain(){ for(const entry of await spool.load()){ const document=mapMessage(kind,entry); await storeIdempotent(db,collection,document); await spool.acknowledge(entry.dedupeKey); } } };
 }
